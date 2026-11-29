@@ -1,4 +1,4 @@
-"""Zero-dependency local HTTP REST API, cached photo server & static UI for Thai Retail POS (v1.0.0)."""
+"""Zero-dependency local HTTP REST API, PIN guard, ZIP restore & static UI for Thai Retail POS (v1.0.0)."""
 
 import base64
 import json
@@ -111,7 +111,10 @@ def create_pos_http_server(
                         },
                     )
                 elif path == "/api/settings":
-                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg, "pin_enabled": ledger.is_pin_enabled()})
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "settings": cfg, "pin_enabled": ledger.is_pin_enabled()},
+                    )
                 elif path.startswith("/api/images/"):
                     raw_barcode = unquote(path[len("/api/images/"):]).strip("/")
                     found = resolve_product_image(ledger.images_dir, raw_barcode)
@@ -178,11 +181,12 @@ def create_pos_http_server(
                 elif path == "/api/holds":
                     self._send_json(HTTPStatus.OK, {"ok": True, "holds": ledger.list_held_bills()})
                 elif path == "/api/analytics":
+                    days = int(qs.get("days", ["1"])[0])
                     self._send_json(
                         HTTPStatus.OK,
                         {
                             "ok": True,
-                            "analytics": ledger.profit_analytics(days=int(qs.get("days", ["1"])[0])),
+                            "analytics": ledger.profit_analytics(days=days),
                             "low_stock_items": ledger.list_low_stock_products(),
                         },
                     )
@@ -191,6 +195,7 @@ def create_pos_http_server(
                         HTTPStatus.OK,
                         {
                             "ok": True,
+                            "pin_enabled": ledger.is_pin_enabled(),
                             "open_shift": ledger.get_open_shift(),
                             "summary": ledger.daily_summary(),
                             "recent_receipts": ledger.list_recent_receipts(15),
@@ -210,7 +215,15 @@ def create_pos_http_server(
                 if path == "/api/images/import-zip":
                     ctype = (self.headers.get("Content-Type") or "").lower()
                     if "application/json" in ctype:
-                        if path == "/api/restore/zip":
+                        body = self._read_json()
+                        zip_bytes = base64.b64decode(str(body.get("zip_base64", "")))
+                    else:
+                        zip_bytes = self._read_raw_body()
+                    res = ledger.import_product_images_zip(zip_bytes)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                    return
+
+                if path == "/api/restore/zip":
                     ctype = (self.headers.get("Content-Type") or "").lower()
                     if "application/json" in ctype:
                         body = self._read_json()
@@ -222,14 +235,6 @@ def create_pos_http_server(
                             return
                         zip_bytes = self._read_raw_body()
                     res = ledger.restore_from_backup_zip(zip_bytes)
-                    self._send_json(HTTPStatus.OK, {"ok": True, **res})
-                    return
-
-                body = self._read_json()
-                        zip_bytes = base64.b64decode(str(body.get("zip_base64", "")))
-                    else:
-                        zip_bytes = self._read_raw_body()
-                    res = ledger.import_product_images_zip(zip_bytes)
                     self._send_json(HTTPStatus.OK, {"ok": True, **res})
                     return
 
@@ -246,7 +251,10 @@ def create_pos_http_server(
                         ledger.clear_manager_pin()
                     elif body.get("new_manager_pin") and str(body["new_manager_pin"]).strip():
                         ledger.set_manager_pin(str(body["new_manager_pin"]).strip())
-                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": updated, "pin_enabled": ledger.is_pin_enabled()})
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "settings": updated, "pin_enabled": ledger.is_pin_enabled()},
+                    )
 
                 elif path == "/api/products/import-csv":
                     count = ledger.import_products_csv(str(body.get("csv_text", "")))
@@ -264,7 +272,11 @@ def create_pos_http_server(
                     elif "cost_baht" in body and str(body["cost_baht"]).strip() != "":
                         cost_satang = baht_to_satang(str(body["cost_baht"]))
 
-                    rop = int(body["reorder_point"]) if "reorder_point" in body and str(body["reorder_point"]).strip() != "" else None
+                    rop = (
+                        int(body["reorder_point"])
+                        if "reorder_point" in body and str(body["reorder_point"]).strip() != ""
+                        else None
+                    )
                     cat = str(body["category"]).strip() if "category" in body else None
                     img = str(body["image_data"]) if "image_data" in body else None
                     clear_img = bool(body.get("clear_image", False))

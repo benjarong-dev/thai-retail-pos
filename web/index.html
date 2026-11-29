@@ -35,9 +35,9 @@
       </div>
       <span style="font-size:1.5rem;">🧾</span>
     </div>
-    <div class="kpi-card clickable" id="kpi-profit-card" title="คลิกดูกราฟกำไรแยกหมวดหมู่">
+    <div class="kpi-card clickable" id="kpi-profit-card" title="คลิกดูกราฟแนวโน้มกำไร 1/7/30 วัน">
       <div>
-        <div class="kpi-label">กำไรขั้นต้น (หักทุน)</div>
+        <div class="kpi-label">กำไรขั้นต้นวันนี้ (หักทุน)</div>
         <div class="kpi-val" id="kpi-profit" style="color:#34d399;">฿0.00</div>
         <div class="kpi-sub" id="kpi-margin">Margin 0.0%</div>
       </div>
@@ -70,7 +70,7 @@
         <input id="search-filter" type="text" placeholder="🔍 ค้นหาชื่อสินค้า / รหัส (ไร้บาร์โค้ด)..." />
       </div>
       <div id="category-bar" class="category-bar"></div>
-      <div id="toast-msg" class="badge">พร้อมรับการสแกนบาร์โค้ด — ข้อมูล รูปภาพ และต้นทุนบันทึกถาวรลง SQLite</div>
+      <div id="toast-msg" class="badge">พร้อมรับการสแกนบาร์โค้ด — รองรับหน้าจอสัมผัส รูปสินค้าจริง และสำรอง/กู้คืนไฟล์ .zip</div>
       <div id="product-grid" class="product-grid"></div>
     </section>
 
@@ -80,7 +80,7 @@
         <button type="button" id="btn-clear-cart" class="danger" style="padding:4px 9px; font-size:0.78rem;">ล้างตะกร้า</button>
       </div>
 
-      <div style="max-height:230px; overflow-y:auto;">
+      <div style="max-height:220px; overflow-y:auto;">
         <table class="cart-table">
           <thead>
             <tr><th>สินค้า</th><th>จำนวน</th><th>รวม</th><th></th></tr>
@@ -153,11 +153,11 @@
     </section>
   </main>
 
-  <!-- Modal 1: Add/Edit Product + Photo + Cost + Reorder + CSV -->
+  <!-- Modal 1: Product + Real 400x400 Photo + Webcam + CSV + ZIP Photos -->
   <div id="prod-modal" class="modal-backdrop hidden">
     <form id="prod-form" class="modal-card">
-      <h3 style="margin:0;">📦 เพิ่ม/แก้ไขสินค้า รูปภาพ ต้นทุน &amp; สต็อก</h3>
-      <small style="color:#94a3b8;">ยิงบาร์โค้ดเดิมเพื่อดึงข้อมูลขึ้นมาแก้ หรือตั้งรหัสเช่น QUICK-01 สำหรับของไม่มีบาร์โค้ด</small>
+      <h3 style="margin:0;">📦 เพิ่ม/แก้ไขสินค้า รูปภาพจริง ต้นทุน &amp; สต็อก</h3>
+      <small style="color:#94a3b8;">ยิงบาร์โค้ดเดิมเพื่อดึงข้อมูลขึ้นมาแก้ หรือตั้งรหัสเช่น QUICK-01 สำหรับของไร้บาร์โค้ด</small>
       <div class="form-grid-2">
         <div>
           <label style="font-size:0.8rem;">รหัสบาร์โค้ด / รหัสด่วน:</label>
@@ -216,7 +216,7 @@
           </div>
         </div>
         <div id="p-img-preview" class="img-preview-box" style="margin-top:6px; height:120px;">
-          <small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบนได้ทันที)</small>
+          <small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบน)</small>
         </div>
       </div>
       <div style="display:flex; gap:8px; margin-top:4px;">
@@ -227,12 +227,12 @@
       <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">
         <a href="/api/products/export.csv" class="btn-link" style="color:#38bdf8;">📤 ส่งออก CSV</a>
         <label class="btn-link" style="color:#86efac; cursor:pointer;">📥 นำเข้า CSV<input id="csv-file-input" type="file" accept=".csv" style="display:none;" /></label>
-        <label class="btn-link" style="color:#fde68a; cursor:pointer;" title="อัปโหลดไฟล์ .zip ที่ข้างในมีรูปตั้งชื่อตามเลขบาร์โค้ด เช่น 8850999320007.jpg">🗂️ นำเข้ารูปยกชุด (.zip)<input id="zip-img-input" type="file" accept=".zip,application/zip" style="display:none;" /></label>
+        <label class="btn-link" style="color:#fde68a; cursor:pointer;">🗂️ นำเข้ารูปยกชุด (.zip)<input id="zip-img-input" type="file" accept=".zip,application/zip" style="display:none;" /></label>
       </div>
     </form>
   </div>
 
-  <!-- Modal 2: PromptPay QR Checkout -->
+  <!-- Modal 2: PromptPay QR -->
   <div id="qr-modal" class="modal-backdrop hidden">
     <div class="modal-card" style="text-align:center;">
       <h3 style="margin:0;">📱 สแกนจ่ายด้วย PromptPay QR (ออฟไลน์ 100%)</h3>
@@ -246,24 +246,30 @@
     </div>
   </div>
 
-  <!-- Modal 3: Held Bills Drawer -->
+  <!-- Modal 3: Held Bills -->
   <div id="holds-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <h3 style="margin:0;">⏸️ รายการพักบิลชั่วคราว (Held Bills)</h3>
-      <small style="color:#94a3b8;">คลิก "เรียกคืนใส่ตะกร้า" เพื่อคิดเงินต่อได้ทันที</small>
       <div id="holds-list" style="display:flex; flex-direction:column; gap:8px;"></div>
       <button type="button" id="btn-close-holds">ปิดหน้าต่าง</button>
     </div>
   </div>
 
-  <!-- Modal 4: Analytics & SVG Profit Chart -->
+  <!-- Modal 4: Multi-Period Analytics (1d / 7d / 30d) -->
   <div id="analytics-modal" class="modal-backdrop hidden">
-    <div class="modal-card" style="width:min(600px, 96vw);">
-      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;"><h3 style="margin:0;">📊 วิเคราะห์ยอดขาย &amp; แนวโน้มกำไร</h3><div id="analytics-period-bar" style="display:flex; gap:6px;"><button type="button" class="cat-pill active" data-days="1">วันนี้</button><button type="button" class="cat-pill" data-days="7">7 วัน</button><button type="button" class="cat-pill" data-days="30">30 วัน</button></div></div>
+    <div class="modal-card" style="width:min(640px, 96vw);">
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+        <h3 style="margin:0;">📊 วิเคราะห์ยอดขาย &amp; แนวโน้มกำไร</h3>
+        <div id="analytics-period-bar" style="display:flex; gap:6px;">
+          <button type="button" class="cat-pill active" data-days="1">วันนี้</button>
+          <button type="button" class="cat-pill" data-days="7">7 วัน</button>
+          <button type="button" class="cat-pill" data-days="30">30 วัน</button>
+        </div>
+      </div>
       <div id="analytics-summary-cards" class="form-grid-2"></div>
       <h4 style="margin:6px 0 2px; font-size:0.9rem;">📈 แนวโน้มยอดขายและกำไรรายวัน (Daily Trend SVG)</h4>
       <div id="analytics-trend-chart" style="background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px;"></div>
-      <h4 style="margin:6px 0 2px; font-size:0.9rem;">กราฟเปรียบเทียบยอดขายและกำไรแยกตามหมวดหมู่ (SVG)</h4>
+      <h4 style="margin:6px 0 2px; font-size:0.9rem;">🗂️ ยอดขายและกำไรแยกตามหมวดหมู่</h4>
       <div id="analytics-svg-chart" style="background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px;"></div>
       <h4 style="margin:6px 0 2px; font-size:0.9rem;">⚠️ รายการของใกล้หมดที่ต้องสั่งซื้อเติม</h4>
       <div id="analytics-lowstock-list" style="display:flex; flex-direction:column; gap:4px; font-size:0.84rem;"></div>
@@ -271,10 +277,10 @@
     </div>
   </div>
 
-  <!-- Modal 5: Cash Shift Open/Close -->
+  <!-- Modal 5: Cash Shift -->
   <div id="shift-modal" class="modal-backdrop hidden">
     <form id="shift-form" class="modal-card">
-      <h3 id="shift-modal-title" style="margin:0;">🔓 จัดการกะเงินสดลิ้นชัก</h3>
+      <h3 style="margin:0;">🔓 จัดการกะเงินสดลิ้นชัก</h3>
       <div id="shift-open-fields">
         <label style="font-size:0.82rem;">ชื่อแคชเชียร์:</label>
         <input id="s-cashier" value="แคชเชียร์กะเช้า" />
@@ -292,24 +298,24 @@
     </form>
   </div>
 
-  <!-- Modal 6: Store & PromptPay Settings -->
+  <!-- Modal 6: Store, PromptPay & Manager PIN -->
   <div id="settings-modal" class="modal-backdrop hidden">
     <form id="settings-form" class="modal-card">
-      <h3 style="margin:0;">⚙️ ตั้งค่าร้าน &amp; บัญชีรับเงิน PromptPay</h3>
+      <h3 style="margin:0;">⚙️ ตั้งค่าร้าน, PromptPay &amp; รหัส PIN ผู้จัดการ</h3>
+      <div id="cfg-pin-status" class="badge">🔓 ยังไม่ได้ล็อกรหัส PIN ผู้จัดการ</div>
       <label style="font-size:0.82rem;">ชื่อร้านบนหัวใบเสร็จ:</label>
       <input id="cfg-shop-name" required />
       <label style="font-size:0.82rem;">เบอร์พร้อมเพย์ 10 หลัก หรือ เลขบัตรประชาชน/นิติบุคคล 13 หลัก:</label>
       <input id="cfg-promptpay" required />
       <hr style="border-color:#334155; width:100%; margin:4px 0;" />
-      <div id="cfg-pin-status" class="badge">🔓 ยังไม่ได้ล็อกรหัส PIN ผู้จัดการ</div>
       <div id="cfg-cur-pin-wrap" class="hidden">
-        <label style="font-size:0.82rem; color:#fde68a;">🔐 รหัส PIN ปัจจุบัน (ยืนยันสิทธิ์):</label>
-        <input id="cfg-current-pin" type="password" inputmode="numeric" maxlength="8" placeholder="กรอก PIN ปัจจุบัน..." />
+        <label style="font-size:0.82rem; color:#fde68a;">🔐 รหัส PIN ผู้จัดการปัจจุบัน:</label>
+        <input id="cfg-current-pin" type="password" inputmode="numeric" maxlength="8" placeholder="กรอกรหัส PIN ปัจจุบัน..." />
       </div>
       <div class="form-grid-2">
         <div>
           <label style="font-size:0.82rem;">ตั้ง/เปลี่ยน PIN ใหม่ (4-8 หลัก):</label>
-          <input id="cfg-new-pin" type="password" inputmode="numeric" maxlength="8" placeholder="เช่น 2569" />
+          <input id="cfg-new-pin" type="password" inputmode="numeric" maxlength="8" placeholder="เช่น 2569 (เว้นว่างถ้าไม่เปลี่ยน)" />
         </div>
         <div style="display:flex; align-items:flex-end;">
           <button type="button" id="btn-clear-pin" class="danger hidden" style="width:100%;">ยกเลิกใช้ PIN</button>
@@ -322,6 +328,7 @@
     </form>
   </div>
 
+  <!-- Modal 7: Backup & 1-Click Web ZIP Restore -->
   <div id="backup-modal" class="modal-backdrop hidden">
     <div class="modal-card">
       <h3 style="margin:0;">💾 สำรองข้อมูล &amp; กู้คืนระบบร้านค้า (.zip)</h3>
@@ -333,6 +340,7 @@
       <button type="button" id="btn-close-backup">ปิดหน้าต่าง</button>
     </div>
   </div>
+
   <script type="module" src="/app.js"></script>
 </body>
 </html>

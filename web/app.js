@@ -4,6 +4,8 @@ const BASE_CATEGORIES = ["ทั้งหมด", "⚠️ ใกล้หมด"
 
 let shopName = "Thai Retail POS";
 let promptPayId = "";
+let pinEnabled = false;
+let analyticsDays = 1;
 let catalog = [];
 let cart = [];
 let openShift = null;
@@ -14,6 +16,7 @@ let draftImageData = "";
 let draftExistingUrl = "";
 let draftClearImage = false;
 let webcamStream = null;
+let numpadTargetId = "cash-input";
 
 function satangToBaht(s) {
   return (Number(s || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -41,10 +44,8 @@ function categorySvgDataUri(cat) {
 }
 
 async function api(url, opts = {}) {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json" },
-    ...opts,
-  });
+  const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+  const res = await fetch(url, { ...opts, headers });
   const data = await res.json();
   if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
@@ -204,7 +205,10 @@ async function refreshAll() {
   ]);
   shopName = health.shop_name;
   promptPayId = health.promptpay_id || "";
+  pinEnabled = Boolean(health.pin_enabled);
   document.getElementById("shop-title").textContent = shopName;
+  const setBtn = document.getElementById("btn-settings");
+  if (setBtn) setBtn.textContent = pinEnabled ? "🔐 ตั้งค่า & PIN" : "⚙️ ตั้งค่า & PIN";
 
   catalog = prodData.products || [];
   openShift = st.open_shift;
@@ -237,90 +241,15 @@ async function refreshAll() {
   recentBox.querySelectorAll("button[data-void]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       try {
-        await api("/api/void", { method: "POST", body: JSON.stringify({ receipt_id: Number(btn.dataset.void) }) });
+        const pin = pinEnabled ? (window.prompt("🔐 กรอกรหัส PIN ผู้จัดการเพื่อยกเลิกบิล:") || "") : "";
+        if (pinEnabled && !pin) return;
+        await api("/api/void", {
+          method: "POST",
+          headers: { "X-Manager-Pin": pin },
+          body: JSON.stringify({ receipt_id: Number(btn.dataset.void), manager_pin: pin }),
+        });
         toast("ยกเลิกบิลและคืนสต็อกสินค้าเข้าคลังเรียบร้อย");
-        await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+        await refreshAll();
       } catch (err) {
         toast(`ยกเลิกไม่สำเร็จ: ${err.message}`);
       }
@@ -332,7 +261,6 @@ refreshAll();
   renderCart();
 }
 
-// Checkout Cash & PromptPay QR
 async function submitCheckout(method, cashBahtStr) {
   if (cart.length === 0) {
     toast("กรุณาเลือกสินค้าใส่ตะกร้าก่อนชำระเงิน");
@@ -352,88 +280,7 @@ async function submitCheckout(method, cashBahtStr) {
   cart = [];
   document.getElementById("cash-input").value = "";
   syncCustomerScreen("PAID_DONE", { change_baht: satangToBaht(changeSatang) });
-  await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+  await refreshAll();
 }
 
 document.getElementById("btn-pay-cash").addEventListener("click", async () => {
@@ -482,13 +329,12 @@ document.getElementById("btn-cancel-qr").addEventListener("click", () => {
   syncCustomerScreen("CART_UPDATE");
 });
 
-// Hold Bill (Park & Recall)
 async function parkCurrentCart() {
   if (cart.length === 0) {
     toast("ไม่มีสินค้าในตะกร้าให้พักบิล");
     return;
   }
-  const note = window.prompt("ป้ายช่วยจำบิลพัก (เช่น ลูกค้าไปหยิบน้ำปลา):", "") ?? "";
+  const note = window.prompt("ป้ายช่วยจำบิลพัก (เช่น ลูกค้าไปหยิบของเพิ่ม):", "") ?? "";
   try {
     const res = await api("/api/holds", {
       method: "POST",
@@ -497,88 +343,7 @@ async function parkCurrentCart() {
     cart = [];
     syncCustomerScreen("CART_UPDATE");
     toast(`พักบิล "${res.hold.note}" ลงฐานข้อมูลเรียบร้อย!`);
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+    await refreshAll();
   } catch (err) {
     toast(`พักบิลไม่สำเร็จ: ${err.message}`);
   }
@@ -612,175 +377,13 @@ function openHoldsModal() {
         holdsModal.classList.add("hidden");
         syncCustomerScreen("CART_UPDATE");
         toast(`เรียกคืนบิล "${res.hold.note}" เข้าตะกร้าแล้ว`);
-        await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+        await refreshAll();
       });
     });
     box.querySelectorAll("button[data-delhold]").forEach((b) => {
       b.addEventListener("click", async () => {
         await api("/api/holds/delete", { method: "POST", body: JSON.stringify({ hold_id: Number(b.dataset.delhold) }) });
-        await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+        await refreshAll();
         openHoldsModal();
       });
     });
@@ -792,73 +395,91 @@ document.getElementById("btn-hold-cart").addEventListener("click", parkCurrentCa
 document.getElementById("btn-open-holds").addEventListener("click", openHoldsModal);
 document.getElementById("kpi-holds-card").addEventListener("click", openHoldsModal);
 document.getElementById("btn-close-holds").addEventListener("click", () => holdsModal.classList.add("hidden"));
-
 document.getElementById("kpi-lowstock-card").addEventListener("click", () => {
   activeCategory = "⚠️ ใกล้หมด";
   renderCategoryBar();
   renderProducts();
 });
 
-// Analytics & SVG Bar Chart Modal
+// Multi-Period Analytics (1d / 7d / 30d) & SVG Charts
 const analyticsModal = document.getElementById("analytics-modal");
+function renderDailyTrendSvg(daysArr) {
+  const box = document.getElementById("analytics-trend-chart");
+  if (!box) return;
+  const maxVal = Math.max(...daysArr.map((d) => d.revenue_satang), 100);
+  const w = 560, h = 135, padB = 24, padT = 14;
+  const slotW = (w - 20) / Math.max(daysArr.length, 1);
+  const barW = Math.max(4, Math.min(26, Math.floor(slotW * 0.42)));
+  const bars = daysArr.map((d, i) => {
+    const x = 12 + i * slotW;
+    const revH = Math.round((d.revenue_satang / maxVal) * (h - padB - padT));
+    const profH = Math.round((Math.max(0, d.profit_satang) / maxVal) * (h - padB - padT));
+    const showLbl = daysArr.length <= 7 || i % 5 === 0 || i === daysArr.length - 1;
+    return `<rect x="${x}" y="${h - padB - revH}" width="${barW}" height="${Math.max(2, revH)}" rx="3" fill="#38bdf8"/>
+      <rect x="${x + barW + 1}" y="${h - padB - profH}" width="${barW}" height="${Math.max(2, profH)}" rx="3" fill="#10b981"/>
+      ${showLbl ? `<text x="${x + barW}" y="${h - 6}" fill="#94a3b8" font-size="9" text-anchor="middle">${d.short_date}</text>` : ""}`;
+  }).join("");
+  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}">${bars}</svg>
+    <div style="display:flex; gap:14px; font-size:0.76rem; color:#cbd5e1; margin-top:4px;">
+      <span>🟦 ยอดขายรายวัน</span><span>🟩 กำไรขั้นต้นรายวัน (${daysArr.length} วัน)</span>
+    </div>`;
+}
+
 async function openAnalyticsModal() {
-  const data = await api("/api/analytics");
+  const data = await api(`/api/analytics?days=${analyticsDays}`);
   const a = data.analytics;
   document.getElementById("analytics-summary-cards").innerHTML = `
-    <div class="badge">ยอดขายรวมวันนี้: <strong style="color:#38bdf8;">฿${satangToBaht(a.revenue_satang)}</strong></div>
+    <div class="badge">ยอดขายรวม (${a.period_days} วัน): <strong style="color:#38bdf8;">฿${satangToBaht(a.revenue_satang)}</strong></div>
     <div class="badge">ต้นทุนสินค้าที่ขาย: <strong>฿${satangToBaht(a.cost_satang)}</strong></div>
     <div class="badge">กำไรขั้นต้นสุทธิ: <strong style="color:#34d399;">฿${satangToBaht(a.gross_profit_satang)}</strong></div>
     <div class="badge">อัตรากำไรขั้นต้น: <strong style="color:#86efac;">${a.gross_margin_pct.toFixed(1)}%</strong></div>
   `;
+  renderDailyTrendSvg(a.daily_trend || []);
 
   const cats = a.category_breakdown || [];
   const chartBox = document.getElementById("analytics-svg-chart");
   if (cats.length === 0) {
-    chartBox.innerHTML = `<small style="color:#94a3b8;">ยังไม่มีข้อมูลการขายในวันนี้ — ลองคิดเงินอย่างน้อย 1 บิลเพื่อดูกราฟแยกหมวดหมู่</small>`;
+    chartBox.innerHTML = `<small style="color:#94a3b8;">ยังไม่มีข้อมูลการขายในช่วงเวลานี้</small>`;
   } else {
     const maxRev = Math.max(...cats.map((c) => c.revenue_satang), 100);
     const rowH = 44;
     const svgH = cats.length * rowH + 16;
     const bars = cats.map((c, idx) => {
       const y = 10 + idx * rowH;
-      const revW = Math.max(4, Math.round((c.revenue_satang / maxRev) * 260));
-      const profW = Math.max(2, Math.round((Math.max(0, c.profit_satang) / maxRev) * 260));
+      const revW = Math.max(4, Math.round((c.revenue_satang / maxRev) * 250));
+      const profW = Math.max(2, Math.round((Math.max(0, c.profit_satang) / maxRev) * 250));
       return `
         <text x="4" y="${y + 15}" fill="#e2e8f0" font-size="12" font-weight="bold">${c.category} (${c.units_sold} ชิ้น)</text>
-        <rect x="145" y="${y + 3}" width="${revW}" height="11" rx="4" fill="#38bdf8"/>
-        <rect x="145" y="${y + 17}" width="${profW}" height="11" rx="4" fill="#10b981"/>
-        <text x="${152 + revW}" y="${y + 13}" fill="#bae6fd" font-size="11">ขาย ฿${satangToBaht(c.revenue_satang)}</text>
-        <text x="${152 + profW}" y="${y + 27}" fill="#86efac" font-size="11">กำไร ฿${satangToBaht(c.profit_satang)}</text>
+        <rect x="150" y="${y + 3}" width="${revW}" height="11" rx="4" fill="#38bdf8"/>
+        <rect x="150" y="${y + 17}" width="${profW}" height="11" rx="4" fill="#10b981"/>
+        <text x="${157 + revW}" y="${y + 13}" fill="#bae6fd" font-size="11">ขาย ฿${satangToBaht(c.revenue_satang)}</text>
+        <text x="${157 + profW}" y="${y + 27}" fill="#86efac" font-size="11">กำไร ฿${satangToBaht(c.profit_satang)}</text>
       `;
     }).join("");
-    chartBox.innerHTML = `<svg viewBox="0 0 520 ${svgH}" width="100%" height="${svgH}">${bars}</svg>`;
+    chartBox.innerHTML = `<svg viewBox="0 0 530 ${svgH}" width="100%" height="${svgH}">${bars}</svg>`;
   }
 
-  const lowBox = document.getElementById("analytics-lowstock-list");
   const lows = data.low_stock_items || [];
-  lowBox.innerHTML = lows.length === 0
+  document.getElementById("analytics-lowstock-list").innerHTML = lows.length === 0
     ? `<div class="badge" style="color:#86efac;">✅ สต็อกสินค้าทุกรายการอยู่ในเกณฑ์ปกติ</div>`
     : lows.map((p) => `<div class="badge" style="border-color:#f59e0b;">⚠️ <strong>${p.name}</strong> (${p.category}) — เหลือ <strong>${p.stock_qty}</strong> ชิ้น (จุดเตือน &lt;= ${p.reorder_point})</div>`).join("");
 
   analyticsModal.classList.remove("hidden");
 }
 
+document.querySelectorAll("#analytics-period-bar button").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    analyticsDays = Number(btn.dataset.days || "1");
+    document.querySelectorAll("#analytics-period-bar button").forEach((b) => b.classList.toggle("active", b === btn));
+    openAnalyticsModal();
+  });
+});
 document.getElementById("btn-analytics").addEventListener("click", openAnalyticsModal);
 document.getElementById("kpi-profit-card").addEventListener("click", openAnalyticsModal);
 document.getElementById("btn-close-analytics").addEventListener("click", () => analyticsModal.classList.add("hidden"));
 
-// Product Modal + Client-Side Canvas Image Resizer (<= 160x160 JPEG Data URL)
+// Product Modal, 400x400 Image Resizer, Webcam & Bulk ZIP Photos
 const prodModal = document.getElementById("prod-modal");
-function updateMarginPreview() {
-  const price = parseFloat(document.getElementById("p-price").value || "0");
-  const cost = parseFloat(document.getElementById("p-cost").value || "0");
-  const profit = price - cost;
-  const pct = price > 0 ? ((profit / price) * 100).toFixed(1) : "0.0";
-  document.getElementById("p-margin-preview").textContent = `กำไรต่อชิ้น: ฿${profit.toFixed(2)} (${pct}%)`;
-}
-document.getElementById("p-price").addEventListener("input", updateMarginPreview);
-document.getElementById("p-cost").addEventListener("input", updateMarginPreview);
-
 function stopWebcam() {
   if (webcamStream) {
     webcamStream.getTracks().forEach((t) => t.stop());
@@ -869,14 +490,22 @@ function stopWebcam() {
   document.getElementById("webcam-box")?.classList.add("hidden");
 }
 
+function updateMarginPreview() {
+  const price = parseFloat(document.getElementById("p-price").value || "0");
+  const cost = parseFloat(document.getElementById("p-cost").value || "0");
+  const profit = price - cost;
+  const pct = price > 0 ? ((profit / price) * 100).toFixed(1) : "0.0";
+  document.getElementById("p-margin-preview").textContent = `กำไรต่อชิ้น: ฿${profit.toFixed(2)} (${pct}%)`;
+}
+document.getElementById("p-price").addEventListener("input", updateMarginPreview);
+document.getElementById("p-cost").addEventListener("input", updateMarginPreview);
+
 function renderImagePreview() {
   const box = document.getElementById("p-img-preview");
   const src = draftImageData || (!draftClearImage ? draftExistingUrl : "");
-  if (src) {
-    box.innerHTML = `<img src="${src}" alt="preview" style="background:#fff; border-radius:6px; padding:3px;" />`;
-  } else {
-    box.innerHTML = `<small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบน)</small>`;
-  }
+  box.innerHTML = src
+    ? `<img src="${src}" alt="preview" style="background:#fff; border-radius:6px; padding:3px;" />`
+    : `<small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบน)</small>`;
 }
 
 document.getElementById("p-image-file").addEventListener("change", (ev) => {
@@ -907,37 +536,25 @@ document.getElementById("p-image-file").addEventListener("change", (ev) => {
   reader.readAsDataURL(file);
 });
 
-document.getElementById("btn-webcam-toggle")?.addEventListener("click", async () => {
-  if (webcamStream) {
-    stopWebcam();
-    return;
-  }
+document.getElementById("btn-webcam-toggle").addEventListener("click", async () => {
+  if (webcamStream) { stopWebcam(); return; }
   try {
-    webcamStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 640 } },
-      audio: false,
-    });
-    const vid = document.getElementById("webcam-video");
-    vid.srcObject = webcamStream;
+    webcamStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 640 } }, audio: false });
+    document.getElementById("webcam-video").srcObject = webcamStream;
     document.getElementById("webcam-box").classList.remove("hidden");
   } catch (err) {
-    toast(`ไม่สามารถเปิดกล้องเว็บแคมได้: ${err.message}`);
+    toast(`เปิดกล้องเว็บแคมไม่ได้: ${err.message}`);
   }
 });
-
-document.getElementById("btn-webcam-stop")?.addEventListener("click", stopWebcam);
-
-document.getElementById("btn-webcam-snap")?.addEventListener("click", () => {
+document.getElementById("btn-webcam-stop").addEventListener("click", stopWebcam);
+document.getElementById("btn-webcam-snap").addEventListener("click", () => {
   const vid = document.getElementById("webcam-video");
   if (!vid || !vid.videoWidth) return;
   const side = Math.min(vid.videoWidth, vid.videoHeight);
-  const sx = Math.floor((vid.videoWidth - side) / 2);
-  const sy = Math.floor((vid.videoHeight - side) / 2);
   const canvas = document.createElement("canvas");
   canvas.width = 400;
   canvas.height = 400;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(vid, sx, sy, side, side, 0, 0, 400, 400);
+  canvas.getContext("2d").drawImage(vid, Math.floor((vid.videoWidth - side) / 2), Math.floor((vid.videoHeight - side) / 2), side, side, 0, 0, 400, 400);
   draftImageData = canvas.toDataURL("image/jpeg", 0.88);
   draftClearImage = false;
   stopWebcam();
@@ -951,7 +568,6 @@ document.getElementById("btn-clear-img").addEventListener("click", () => {
   document.getElementById("p-image-file").value = "";
   renderImagePreview();
 });
-
 document.getElementById("btn-add-prod").addEventListener("click", () => {
   draftImageData = "";
   draftExistingUrl = "";
@@ -960,10 +576,7 @@ document.getElementById("btn-add-prod").addEventListener("click", () => {
   updateMarginPreview();
   prodModal.classList.remove("hidden");
 });
-document.getElementById("btn-close-prod").addEventListener("click", () => {
-  stopWebcam();
-  prodModal.classList.add("hidden");
-});
+document.getElementById("btn-close-prod").addEventListener("click", () => { stopWebcam(); prodModal.classList.add("hidden"); });
 
 document.getElementById("p-barcode").addEventListener("change", (ev) => {
   const found = catalog.find((x) => x.barcode === ev.target.value.trim());
@@ -998,330 +611,70 @@ document.getElementById("prod-form").addEventListener("submit", async (ev) => {
     if (draftImageData) payload.image_data = draftImageData;
     else if (draftClearImage) payload.clear_image = true;
 
-    await api("/api/products", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    await api("/api/products", { method: "POST", body: JSON.stringify(payload) });
     prodModal.classList.add("hidden");
     ev.target.reset();
     draftImageData = "";
     draftExistingUrl = "";
     draftClearImage = false;
-    toast("บันทึกข้อมูลสินค้าและไฟล์รูปจริงลง data/images/ เรียบร้อย!");
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+    toast("บันทึกสินค้าและรูปถ่ายเรียบร้อย!");
+    await refreshAll();
   } catch (err) {
     toast(`บันทึกสินค้าไม่สำเร็จ: ${err.message}`);
   }
-});
-
-document.getElementById("zip-img-input")?.addEventListener("change", async (ev) => {
-  const file = ev.target.files?.[0];
-  if (!file) return;
-  try {
-    const res = await fetch("/api/images/import-zip", {
-      method: "POST",
-      headers: { "Content-Type": "application/zip" },
-      body: file,
-    });
-    const data = await res.json();
-    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
-    stopWebcam();
-    prodModal.classList.add("hidden");
-    toast(`นำเข้ารูปสินค้าจริงสำเร็จ ${data.imported_count} รูป!`);
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
-  } catch (err) {
-    toast(`นำเข้าไฟล์ ZIP รูปไม่สำเร็จ: ${err.message}`);
-  }
-  ev.target.value = "";
 });
 
 document.getElementById("csv-file-input").addEventListener("change", async (ev) => {
   const file = ev.target.files?.[0];
   if (!file) return;
   try {
-    const csvText = await file.text();
-    const res = await api("/api/products/import-csv", {
-      method: "POST",
-      body: JSON.stringify({ csv_text: csvText }),
-    });
+    const res = await api("/api/products/import-csv", { method: "POST", body: JSON.stringify({ csv_text: await file.text() }) });
     prodModal.classList.add("hidden");
     toast(`นำเข้าไฟล์ CSV สำเร็จ ${res.imported_count} รายการ!`);
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+    await refreshAll();
   } catch (err) {
     toast(`นำเข้า CSV ไม่สำเร็จ: ${err.message}`);
   }
   ev.target.value = "";
 });
 
-// Search, Barcode Form, Quick Cash, Shift & Settings Modals
+document.getElementById("zip-img-input").addEventListener("change", async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  try {
+    const res = await fetch("/api/images/import-zip", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    stopWebcam();
+    prodModal.classList.add("hidden");
+    toast(`นำเข้ารูปสินค้าจริงสำเร็จ ${data.imported_count} รูป!`);
+    await refreshAll();
+  } catch (err) {
+    toast(`นำเข้า ZIP รูปไม่สำเร็จ: ${err.message}`);
+  }
+  ev.target.value = "";
+});
+
+// Search, Barcode, Quick Cash, Shift, Settings+PIN & Backup/Restore
 document.getElementById("search-filter").addEventListener("input", (ev) => {
   searchKeyword = ev.target.value.trim().toLowerCase();
   renderProducts();
 });
-
 document.getElementById("barcode-form").addEventListener("submit", (ev) => {
   ev.preventDefault();
   const inp = document.getElementById("barcode-input");
-  const code = inp.value.trim();
-  if (code) addToCart(code, 1);
+  if (inp.value.trim()) addToCart(inp.value.trim(), 1);
   inp.value = "";
 });
-
 document.getElementById("btn-clear-cart").addEventListener("click", () => {
   cart = [];
   renderCart();
   syncCustomerScreen("CART_UPDATE");
 });
-
 document.querySelectorAll("button[data-cash]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
-    document.getElementById("cash-input").value = btn.dataset.cash === "EXACT"
-      ? (totalSatang / 100).toFixed(2)
-      : btn.dataset.cash;
+    document.getElementById("cash-input").value = btn.dataset.cash === "EXACT" ? (totalSatang / 100).toFixed(2) : btn.dataset.cash;
   });
 });
 
@@ -1336,215 +689,157 @@ document.getElementById("shift-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
     if (!openShift) {
-      await api("/api/shifts/open", {
-        method: "POST",
-        body: JSON.stringify({
-          cashier_name: document.getElementById("s-cashier").value,
-          opening_cash_baht: document.getElementById("s-opening").value,
-        }),
-      });
+      await api("/api/shifts/open", { method: "POST", body: JSON.stringify({ cashier_name: document.getElementById("s-cashier").value, opening_cash_baht: document.getElementById("s-opening").value }) });
       toast("เปิดกะเงินสดเรียบร้อย");
     } else {
-      const res = await api("/api/shifts/close", {
-        method: "POST",
-        body: JSON.stringify({
-          shift_id: openShift.id,
-          actual_cash_baht: document.getElementById("s-actual").value,
-        }),
-      });
+      const res = await api("/api/shifts/close", { method: "POST", body: JSON.stringify({ shift_id: openShift.id, actual_cash_baht: document.getElementById("s-actual").value }) });
       toast(`ปิดกะสำเร็จ · ส่วนต่างเงินสด: ฿${satangToBaht(res.shift.variance_satang)}`);
     }
     shiftModal.classList.add("hidden");
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+    await refreshAll();
   } catch (err) {
     toast(`จัดการกะไม่สำเร็จ: ${err.message}`);
   }
 });
 
 const settingsModal = document.getElementById("settings-modal");
+function syncSettingsPinUi() {
+  document.getElementById("cfg-pin-status").textContent = pinEnabled
+    ? "🔐 เปิดล็อกรหัส PIN ผู้จัดการอยู่"
+    : "🔓 ยังไม่ได้ล็อกรหัส PIN ผู้จัดการ";
+  document.getElementById("cfg-cur-pin-wrap").classList.toggle("hidden", !pinEnabled);
+  document.getElementById("btn-clear-pin").classList.toggle("hidden", !pinEnabled);
+  document.getElementById("cfg-current-pin").value = "";
+  document.getElementById("cfg-new-pin").value = "";
+}
 document.getElementById("btn-settings").addEventListener("click", () => {
   document.getElementById("cfg-shop-name").value = shopName;
   document.getElementById("cfg-promptpay").value = promptPayId;
+  syncSettingsPinUi();
   settingsModal.classList.remove("hidden");
 });
 document.getElementById("btn-close-settings").addEventListener("click", () => settingsModal.classList.add("hidden"));
 document.getElementById("settings-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
+    const curPin = document.getElementById("cfg-current-pin").value.trim();
+    const newPin = document.getElementById("cfg-new-pin").value.trim();
     const res = await api("/api/settings", {
       method: "POST",
+      headers: { "X-Manager-Pin": curPin },
       body: JSON.stringify({
         shop_name: document.getElementById("cfg-shop-name").value,
         promptpay_id: document.getElementById("cfg-promptpay").value,
+        manager_pin: curPin,
+        new_manager_pin: newPin,
       }),
     });
     settingsModal.classList.add("hidden");
-    await 
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
+    await refreshAll();
+    toast(`อัปเดตพร้อมเพย์เป็น ${res.settings.promptpay_id} เรียบร้อย!`);
+  } catch (err) {
+    toast(`ตั้งค่าไม่สำเร็จ: ${err.message}`);
+  }
+});
+document.getElementById("btn-clear-pin").addEventListener("click", async () => {
+  try {
+    const curPin = document.getElementById("cfg-current-pin").value.trim();
+    await api("/api/settings", {
+      method: "POST",
+      headers: { "X-Manager-Pin": curPin },
+      body: JSON.stringify({
+        shop_name: document.getElementById("cfg-shop-name").value,
+        promptpay_id: document.getElementById("cfg-promptpay").value,
+        manager_pin: curPin,
+        clear_manager_pin: true,
+      }),
+    });
+    settingsModal.classList.add("hidden");
+    await refreshAll();
+    toast("ปลดล็อกรหัส PIN ผู้จัดการเรียบร้อย");
+  } catch (err) {
+    toast(`ปลดล็อก PIN ไม่สำเร็จ: ${err.message}`);
+  }
+});
 
+const backupModal = document.getElementById("backup-modal");
+document.getElementById("btn-backup-modal").addEventListener("click", () => backupModal.classList.remove("hidden"));
+document.getElementById("btn-close-backup").addEventListener("click", () => backupModal.classList.add("hidden"));
+document.getElementById("restore-zip-input").addEventListener("change", async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const pin = pinEnabled ? (window.prompt("🔐 กรอกรหัส PIN ผู้จัดการเพื่อกู้คืนฐานข้อมูล:") || "") : "";
+  if (pinEnabled && !pin) { ev.target.value = ""; return; }
+  try {
+    const res = await fetch("/api/restore/zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip", "X-Manager-Pin": pin },
+      body: file,
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    backupModal.classList.add("hidden");
+    cart = [];
+    await refreshAll();
+    toast(`กู้คืนข้อมูลสำเร็จ: สินค้า ${data.restored_products} รายการ · รูปภาพ ${data.restored_images} รูป!`);
+  } catch (err) {
+    toast(`กู้คืนข้อมูลไม่สำเร็จ: ${err.message}`);
+  }
+  ev.target.value = "";
+});
+
+// Touchscreen Kiosk Numpad & Fullscreen
 function setNumpadTarget(targetId) {
   numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
+  document.getElementById("numpad-target-badge").textContent = numpadTargetId === "barcode-input"
+    ? "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด"
+    : "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
+  document.getElementById("btn-switch-numpad-target").textContent = numpadTargetId === "barcode-input"
+    ? "สลับไปช่องรับเงินสด"
+    : "สลับไปช่องบาร์โค้ด";
 }
 
 function handleNumpadKey(key) {
   const inp = document.getElementById(numpadTargetId);
   if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
+  if (key === "CLEAR") { inp.value = ""; return; }
+  if (key === "BACKSPACE") { inp.value = inp.value.slice(0, -1); return; }
   if (key === "ENTER") {
     const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
+    if (numpadTargetId === "barcode-input" && val) {
+      addToCart(val, 1);
+      inp.value = "";
     } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
+      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่มรับเงินสดได้เลย`);
     }
     return;
   }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
+  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) return;
   inp.value += key;
 }
 
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
+document.getElementById("cash-input").addEventListener("focus", () => setNumpadTarget("cash-input"));
+document.getElementById("barcode-input").addEventListener("focus", () => setNumpadTarget("barcode-input"));
+document.getElementById("btn-switch-numpad-target").addEventListener("click", () => {
   setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
 });
-
 document.querySelectorAll(".numpad-key").forEach((btn) => {
   btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
 });
 
 const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
+if (localStorage.getItem("pos_hide_numpad") === "1") numpadBox.classList.add("hidden");
+document.getElementById("btn-toggle-numpad").addEventListener("click", () => {
   const hiddenNow = numpadBox.classList.toggle("hidden");
   localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
 });
 
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
+document.getElementById("btn-fullscreen").addEventListener("click", async () => {
   try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
-    toast(`อัปเดตพร้อมเพย์เป็น ${res.settings.promptpay_id} เรียบร้อย!`);
-  } catch (err) {
-    toast(`ตั้งค่าไม่สำเร็จ: ${err.message}`);
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  } catch (_err) {
+    toast("กดปุ่ม F11 เพื่อสลับโหมดเต็มจอได้ครับ");
   }
 });
 
@@ -1555,85 +850,4 @@ window.addEventListener("keydown", (ev) => {
   else if (ev.key === "F10") { ev.preventDefault(); document.getElementById("btn-pay-qr").click(); }
 });
 
-
-// --- Touchscreen Kiosk: Fullscreen Toggle & On-Screen Numpad Controller ---
-let numpadTargetId = "cash-input";
-
-function setNumpadTarget(targetId) {
-  numpadTargetId = targetId === "barcode-input" ? "barcode-input" : "cash-input";
-  const badge = document.getElementById("numpad-target-badge");
-  const swBtn = document.getElementById("btn-switch-numpad-target");
-  const enterBtn = document.getElementById("btn-numpad-enter");
-  if (numpadTargetId === "barcode-input") {
-    if (badge) badge.textContent = "🔫 โหมดแป้นสัมผัส: ช่องรหัสบาร์โค้ด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องรับเงินสด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยิงเข้าตะกร้า";
-  } else {
-    if (badge) badge.textContent = "💵 โหมดแป้นสัมผัส: ช่องรับเงินสด";
-    if (swBtn) swBtn.textContent = "สลับไปช่องบาร์โค้ด";
-    if (enterBtn) enterBtn.textContent = "⏎ ยืนยันยอดเงิน";
-  }
-}
-
-function handleNumpadKey(key) {
-  const inp = document.getElementById(numpadTargetId);
-  if (!inp) return;
-  if (key === "CLEAR") {
-    inp.value = "";
-    return;
-  }
-  if (key === "BACKSPACE") {
-    inp.value = inp.value.slice(0, -1);
-    return;
-  }
-  if (key === "ENTER") {
-    const val = inp.value.trim();
-    if (numpadTargetId === "barcode-input") {
-      if (val) {
-        addToCart(val, 1);
-        inp.value = "";
-      }
-    } else if (val) {
-      toast(`ตั้งยอดรับเงินสด ฿${val} เรียบร้อย — แตะปุ่ม "รับเงินสด" เพื่อคิดเงิน`);
-    }
-    return;
-  }
-  if (key === "." && numpadTargetId === "cash-input" && inp.value.includes(".")) {
-    return;
-  }
-  inp.value += key;
-}
-
-document.getElementById("cash-input")?.addEventListener("focus", () => setNumpadTarget("cash-input"));
-document.getElementById("barcode-input")?.addEventListener("focus", () => setNumpadTarget("barcode-input"));
-document.getElementById("btn-switch-numpad-target")?.addEventListener("click", () => {
-  setNumpadTarget(numpadTargetId === "cash-input" ? "barcode-input" : "cash-input");
-});
-
-document.querySelectorAll(".numpad-key").forEach((btn) => {
-  btn.addEventListener("click", () => handleNumpadKey(btn.dataset.numkey));
-});
-
-const numpadBox = document.getElementById("touch-numpad");
-if (numpadBox && localStorage.getItem("pos_hide_numpad") === "1") {
-  numpadBox.classList.add("hidden");
-}
-document.getElementById("btn-toggle-numpad")?.addEventListener("click", () => {
-  if (!numpadBox) return;
-  const hiddenNow = numpadBox.classList.toggle("hidden");
-  localStorage.setItem("pos_hide_numpad", hiddenNow ? "1" : "0");
-});
-
-document.getElementById("btn-fullscreen")?.addEventListener("click", async () => {
-  try {
-    if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen();
-    } else {
-      await document.exitFullscreen();
-    }
-  } catch (err) {
-    toast(`เบราว์เซอร์ไม่รองรับโหมดเต็มจออัตโนมัติ (กด F11 แทนได้ครับ)`);
-  }
-});
-
-refreshAll();
+await refreshAll();

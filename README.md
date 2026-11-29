@@ -2,7 +2,7 @@
 
 [![Python POS Test Suite](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml/badge.svg)](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml)
 
-A full-featured, local-first **Point of Sale (POS)** system engineered for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, verified by **36 automated unit & integration tests**.
+A full-featured, local-first **Point of Sale (POS)** system engineered for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, verified by **41 automated unit & integration tests**.
 
 ![Cashier Terminal UI](./assets/cashier-terminal.png)
 
