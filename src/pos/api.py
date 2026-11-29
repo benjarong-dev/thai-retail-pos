@@ -67,6 +67,15 @@ def create_pos_http_server(
             raw = self._read_raw_body()
             return json.loads(raw.decode("utf-8")) if raw else {}
 
+        def _verify_pin_or_403(self, body: dict | None = None) -> bool:
+            if not ledger.is_pin_enabled():
+                return True
+            cand = self.headers.get("X-Manager-Pin") or (str(body.get("manager_pin", "")) if body else "")
+            if not ledger.check_manager_pin(cand):
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "MANAGER_PIN_REQUIRED"})
+                return False
+            return True
+
         def _serve_static(self, req_path: str) -> None:
             rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
             target = (web_dir / rel).resolve()
@@ -96,12 +105,13 @@ def create_pos_http_server(
                             "version": "1.0.0",
                             "shop_name": cfg["shop_name"],
                             "promptpay_id": cfg["promptpay_id"],
+                            "pin_enabled": ledger.is_pin_enabled(),
                             "images_dir": str(ledger.images_dir),
                             "currency": "THB_SATANG",
                         },
                     )
                 elif path == "/api/settings":
-                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg})
+                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg, "pin_enabled": ledger.is_pin_enabled()})
                 elif path.startswith("/api/images/"):
                     raw_barcode = unquote(path[len("/api/images/"):]).strip("/")
                     found = resolve_product_image(ledger.images_dir, raw_barcode)
@@ -172,7 +182,7 @@ def create_pos_http_server(
                         HTTPStatus.OK,
                         {
                             "ok": True,
-                            "analytics": ledger.profit_analytics(),
+                            "analytics": ledger.profit_analytics(days=int(qs.get("days", ["1"])[0])),
                             "low_stock_items": ledger.list_low_stock_products(),
                         },
                     )
@@ -200,7 +210,22 @@ def create_pos_http_server(
                 if path == "/api/images/import-zip":
                     ctype = (self.headers.get("Content-Type") or "").lower()
                     if "application/json" in ctype:
+                        if path == "/api/restore/zip":
+                    ctype = (self.headers.get("Content-Type") or "").lower()
+                    if "application/json" in ctype:
                         body = self._read_json()
+                        if not self._verify_pin_or_403(body):
+                            return
+                        zip_bytes = base64.b64decode(str(body.get("zip_base64", "")))
+                    else:
+                        if not self._verify_pin_or_403(None):
+                            return
+                        zip_bytes = self._read_raw_body()
+                    res = ledger.restore_from_backup_zip(zip_bytes)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                    return
+
+                body = self._read_json()
                         zip_bytes = base64.b64decode(str(body.get("zip_base64", "")))
                     else:
                         zip_bytes = self._read_raw_body()
@@ -211,11 +236,17 @@ def create_pos_http_server(
                 body = self._read_json()
 
                 if path == "/api/settings":
+                    if not self._verify_pin_or_403(body):
+                        return
                     new_shop = str(body.get("shop_name") or cfg["shop_name"]).strip()
                     new_pp = str(body.get("promptpay_id") or cfg["promptpay_id"]).strip()
                     build_promptpay_payload(new_pp, amount_satang=100)
                     updated = ledger.update_settings({"shop_name": new_shop, "promptpay_id": new_pp})
-                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": updated})
+                    if body.get("clear_manager_pin"):
+                        ledger.clear_manager_pin()
+                    elif body.get("new_manager_pin") and str(body["new_manager_pin"]).strip():
+                        ledger.set_manager_pin(str(body["new_manager_pin"]).strip())
+                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": updated, "pin_enabled": ledger.is_pin_enabled()})
 
                 elif path == "/api/products/import-csv":
                     count = ledger.import_products_csv(str(body.get("csv_text", "")))
@@ -325,6 +356,8 @@ def create_pos_http_server(
                     )
 
                 elif path == "/api/void":
+                    if not self._verify_pin_or_403(body):
+                        return
                     res = ledger.void_receipt(int(body["receipt_id"]))
                     self._send_json(HTTPStatus.OK, {"ok": True, "void": res})
 

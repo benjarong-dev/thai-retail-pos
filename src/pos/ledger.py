@@ -333,3 +333,6 @@ class PosLedger:
 
 from src.pos.v11_ext import install_v11_extensions as _install_v11
 _install_v11(PosLedger)
+
+from src.pos.admin_ops import install_admin_and_trend_extensions as _install_admin
+_install_admin(PosLedger)

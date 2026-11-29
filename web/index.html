@@ -20,8 +20,8 @@
       <a class="btn-link" href="/customer.html" target="_blank">🖥️ จอลูกค้า</a>
       <button type="button" id="btn-analytics">📊 กำไร &amp; กราฟ</button>
       <button type="button" id="btn-add-prod">➕ สินค้า / รูป / CSV</button>
-      <button type="button" id="btn-settings">⚙️ ตั้งค่า PromptPay</button>
-      <a class="btn-link" href="/api/backup/full.zip" title="ดาวน์โหลดทั้งฐานข้อมูล SQLite และโฟลเดอร์รูปสินค้าจริงทั้งหมดเป็นไฟล์ ZIP">💾 Backup (DB+รูป .zip)</a>
+      <button type="button" id="btn-settings">⚙️ ตั้งค่า &amp; PIN</button>
+      <button type="button" id="btn-backup-modal">💾 สำรอง / กู้คืน</button>
       <button type="button" id="btn-shift">🔓 เปิดกะ / ปิดกะ</button>
     </div>
   </header>
@@ -259,8 +259,10 @@
   <!-- Modal 4: Analytics & SVG Profit Chart -->
   <div id="analytics-modal" class="modal-backdrop hidden">
     <div class="modal-card" style="width:min(600px, 96vw);">
-      <h3 style="margin:0;">📊 วิเคราะห์ยอดขาย ต้นทุน กำไร &amp; ของใกล้หมดวันนี้</h3>
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;"><h3 style="margin:0;">📊 วิเคราะห์ยอดขาย &amp; แนวโน้มกำไร</h3><div id="analytics-period-bar" style="display:flex; gap:6px;"><button type="button" class="cat-pill active" data-days="1">วันนี้</button><button type="button" class="cat-pill" data-days="7">7 วัน</button><button type="button" class="cat-pill" data-days="30">30 วัน</button></div></div>
       <div id="analytics-summary-cards" class="form-grid-2"></div>
+      <h4 style="margin:6px 0 2px; font-size:0.9rem;">📈 แนวโน้มยอดขายและกำไรรายวัน (Daily Trend SVG)</h4>
+      <div id="analytics-trend-chart" style="background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px;"></div>
       <h4 style="margin:6px 0 2px; font-size:0.9rem;">กราฟเปรียบเทียบยอดขายและกำไรแยกตามหมวดหมู่ (SVG)</h4>
       <div id="analytics-svg-chart" style="background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px;"></div>
       <h4 style="margin:6px 0 2px; font-size:0.9rem;">⚠️ รายการของใกล้หมดที่ต้องสั่งซื้อเติม</h4>
@@ -298,6 +300,21 @@
       <input id="cfg-shop-name" required />
       <label style="font-size:0.82rem;">เบอร์พร้อมเพย์ 10 หลัก หรือ เลขบัตรประชาชน/นิติบุคคล 13 หลัก:</label>
       <input id="cfg-promptpay" required />
+      <hr style="border-color:#334155; width:100%; margin:4px 0;" />
+      <div id="cfg-pin-status" class="badge">🔓 ยังไม่ได้ล็อกรหัส PIN ผู้จัดการ</div>
+      <div id="cfg-cur-pin-wrap" class="hidden">
+        <label style="font-size:0.82rem; color:#fde68a;">🔐 รหัส PIN ปัจจุบัน (ยืนยันสิทธิ์):</label>
+        <input id="cfg-current-pin" type="password" inputmode="numeric" maxlength="8" placeholder="กรอก PIN ปัจจุบัน..." />
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label style="font-size:0.82rem;">ตั้ง/เปลี่ยน PIN ใหม่ (4-8 หลัก):</label>
+          <input id="cfg-new-pin" type="password" inputmode="numeric" maxlength="8" placeholder="เช่น 2569" />
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button type="button" id="btn-clear-pin" class="danger hidden" style="width:100%;">ยกเลิกใช้ PIN</button>
+        </div>
+      </div>
       <div style="display:flex; gap:8px; margin-top:6px;">
         <button type="submit" class="primary" style="flex:1;">💾 บันทึกการตั้งค่า</button>
         <button type="button" id="btn-close-settings">ปิด</button>
@@ -305,6 +322,17 @@
     </form>
   </div>
 
+  <div id="backup-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 style="margin:0;">💾 สำรองข้อมูล &amp; กู้คืนระบบร้านค้า (.zip)</h3>
+      <small style="color:#94a3b8;">มัดรวมทั้งฐานข้อมูลบัญชี SQLite สต็อก การตั้งค่า และโฟลเดอร์รูปถ่ายสินค้าจริงครบ 100%</small>
+      <a class="btn-link" href="/api/backup/full.zip" style="text-align:center; background:#10b981; border-color:#10b981; color:#052e16; font-weight:800; padding:10px;">📥 ดาวน์โหลดไฟล์สำรองทั้งร้าน (.zip)</a>
+      <hr style="border-color:#334155; width:100%; margin:4px 0;" />
+      <label style="font-size:0.84rem; font-weight:700; color:#fde68a;">♻️ กู้คืนข้อมูลจากไฟล์สำรอง (.zip) บนหน้าเว็บทันที:</label>
+      <input id="restore-zip-input" type="file" accept=".zip,application/zip" />
+      <button type="button" id="btn-close-backup">ปิดหน้าต่าง</button>
+    </div>
+  </div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>
