@@ -1,12 +1,11 @@
-"""Zero-dependency local HTTP REST API & static UI server for Thai Retail POS."""
+"""Zero-dependency local HTTP REST API & static UI server for Thai Retail POS (V1.1)."""
 
 import json
 import mimetypes
+from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-from src.pos.paths import get_bundle_dir
 from urllib.parse import parse_qs, urlparse
 
 from src.pos.escpos import (
@@ -17,6 +16,7 @@ from src.pos.escpos import (
 )
 from src.pos.ledger import PosLedger
 from src.pos.money import baht_to_satang, format_baht
+from src.pos.paths import get_bundle_dir
 from src.pos.promptpay import build_promptpay_payload
 from src.pos.qr_svg import render_qr_svg
 
@@ -33,7 +33,6 @@ def create_pos_http_server(
     if web_dir is None:
         web_dir = get_bundle_dir() / "web"
 
-    # Seed initial defaults into SQLite store_settings if not yet saved
     current_cfg = ledger.get_settings()
     init_patch = {}
     if "shop_name" not in current_cfg:
@@ -89,6 +88,7 @@ def create_pos_http_server(
                         HTTPStatus.OK,
                         {
                             "ok": True,
+                            "version": "1.1.0",
                             "shop_name": cfg["shop_name"],
                             "promptpay_id": cfg["promptpay_id"],
                             "currency": "THB_SATANG",
@@ -96,6 +96,16 @@ def create_pos_http_server(
                     )
                 elif path == "/api/settings":
                     self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg})
+                elif path == "/api/backup/sqlite":
+                    db_bytes = ledger.create_hot_backup_bytes()
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    fname = f"thai-retail-pos-backup-{stamp}.sqlite3"
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/x-sqlite3")
+                    self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                    self.send_header("Content-Length", str(len(db_bytes)))
+                    self.end_headers()
+                    self.wfile.write(db_bytes)
                 elif path == "/api/products/export.csv":
                     csv_bytes = ledger.export_products_csv().encode("utf-8-sig")
                     self.send_response(HTTPStatus.OK)
@@ -106,6 +116,8 @@ def create_pos_http_server(
                     self.wfile.write(csv_bytes)
                 elif path == "/api/products":
                     barcode = qs.get("barcode", [None])[0]
+                    category = qs.get("category", [None])[0]
+                    low_stock = qs.get("low_stock", ["0"])[0] == "1"
                     if barcode:
                         prod = ledger.get_product_by_barcode(barcode)
                         if not prod:
@@ -113,7 +125,19 @@ def create_pos_http_server(
                             return
                         self._send_json(HTTPStatus.OK, {"ok": True, "product": prod})
                     else:
-                        self._send_json(HTTPStatus.OK, {"ok": True, "products": ledger.list_products()})
+                        prods = ledger.list_products(category=category, low_stock_only=low_stock)
+                        self._send_json(HTTPStatus.OK, {"ok": True, "products": prods})
+                elif path == "/api/holds":
+                    self._send_json(HTTPStatus.OK, {"ok": True, "holds": ledger.list_held_bills()})
+                elif path == "/api/analytics":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "analytics": ledger.profit_analytics(),
+                            "low_stock_items": ledger.list_low_stock_products(),
+                        },
+                    )
                 elif path == "/api/status":
                     self._send_json(
                         HTTPStatus.OK,
@@ -122,6 +146,7 @@ def create_pos_http_server(
                             "open_shift": ledger.get_open_shift(),
                             "summary": ledger.daily_summary(),
                             "recent_receipts": ledger.list_recent_receipts(15),
+                            "holds": ledger.list_held_bills(),
                         },
                     )
                 else:
@@ -139,7 +164,6 @@ def create_pos_http_server(
                 if path == "/api/settings":
                     new_shop = str(body.get("shop_name") or cfg["shop_name"]).strip()
                     new_pp = str(body.get("promptpay_id") or cfg["promptpay_id"]).strip()
-                    # Validate PromptPay format immediately so invalid numbers are caught right away
                     build_promptpay_payload(new_pp, amount_satang=100)
                     updated = ledger.update_settings({"shop_name": new_shop, "promptpay_id": new_pp})
                     self._send_json(HTTPStatus.OK, {"ok": True, "settings": updated})
@@ -154,13 +178,39 @@ def create_pos_http_server(
                         if "price_satang" in body
                         else baht_to_satang(str(body["price_baht"]))
                     )
+                    cost_satang = None
+                    if "cost_satang" in body:
+                        cost_satang = int(body["cost_satang"])
+                    elif "cost_baht" in body and str(body["cost_baht"]).strip() != "":
+                        cost_satang = baht_to_satang(str(body["cost_baht"]))
+
+                    rop = int(body["reorder_point"]) if "reorder_point" in body and str(body["reorder_point"]).strip() != "" else None
+                    cat = str(body["category"]).strip() if "category" in body else None
+                    img = str(body["image_data"]) if "image_data" in body else None
+
                     pid = ledger.upsert_product(
                         barcode=str(body["barcode"]),
                         name=str(body["name"]),
                         price_satang=price_satang,
                         stock_qty=int(body["stock_qty"]),
+                        category=cat,
+                        cost_satang=cost_satang,
+                        reorder_point=rop,
+                        image_data=img,
                     )
                     self._send_json(HTTPStatus.CREATED, {"ok": True, "product_id": pid})
+
+                elif path == "/api/holds":
+                    held = ledger.hold_bill(body.get("items") or [], note=str(body.get("note", "")))
+                    self._send_json(HTTPStatus.CREATED, {"ok": True, "hold": held})
+
+                elif path == "/api/holds/pop":
+                    recalled = ledger.pop_held_bill(int(body["hold_id"]))
+                    self._send_json(HTTPStatus.OK, {"ok": True, "hold": recalled})
+
+                elif path == "/api/holds/delete":
+                    deleted = ledger.delete_held_bill(int(body["hold_id"]))
+                    self._send_json(HTTPStatus.OK, {"ok": True, "deleted": deleted})
 
                 elif path == "/api/shifts/open":
                     opening_satang = baht_to_satang(str(body.get("opening_cash_baht", "0")))

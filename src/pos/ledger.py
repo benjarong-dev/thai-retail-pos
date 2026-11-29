@@ -330,3 +330,6 @@ class PosLedger:
                 p["stock_qty"],
             ])
         return buf.getvalue()
+
+from src.pos.v11_ext import install_v11_extensions as _install_v11
+_install_v11(PosLedger)

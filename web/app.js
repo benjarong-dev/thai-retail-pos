@@ -1,396 +1,630 @@
-const dualChannel = new BroadcastChannel("thai_retail_pos_dual_screen");
+const screenBus = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("thai_retail_pos_dual_screen") : null;
 
-let catalog = [];
-let cart = new Map(); // barcode -> { barcode, name, price_satang, qty, stock_qty }
-let openShift = null;
+const BASE_CATEGORIES = ["ทั้งหมด", "⚠️ ใกล้หมด", "เครื่องดื่ม", "อาหารแห้ง", "นม/ของสด", "เครื่องปรุง", "ของใช้", "ขายด่วน", "ทั่วไป"];
+
 let shopName = "Thai Retail POS";
 let promptPayId = "";
+let catalog = [];
+let cart = [];
+let openShift = null;
+let heldBills = [];
+let activeCategory = "ทั้งหมด";
 let searchKeyword = "";
+let draftImageData = "";
 
-const fmtBaht = (satang) =>
-  (satang / 100).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function satangToBaht(s) {
+  return (Number(s || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 
-const toast = (text) => {
-  document.getElementById("toast-msg").textContent = text;
-};
+function categorySvgDataUri(cat) {
+  const palette = {
+    "เครื่องดื่ม": ["#0284c7", "#38bdf8", "🥤"],
+    "อาหารแห้ง": ["#d97706", "#fbbf24", "🍜"],
+    "นม/ของสด": ["#059669", "#34d399", "🥛"],
+    "เครื่องปรุง": ["#b91c1c", "#f87171", "🧂"],
+    "ของใช้": ["#7c3aed", "#a78bfa", "🧼"],
+    "ขายด่วน": ["#0891b2", "#67e8f9", "🧊"],
+  }[cat] || ["#334155", "#64748b", "📦"];
 
-async function api(path, options = {}) {
-  const res = await fetch(path, {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="${palette[0]}"/><stop offset="100%" stop-color="${palette[1]}"/>
+    </linearGradient></defs>
+    <rect width="160" height="90" rx="10" fill="url(#g)" opacity="0.28"/>
+    <circle cx="80" cy="45" r="28" fill="${palette[1]}" opacity="0.22"/>
+    <text x="80" y="55" font-size="30" text-anchor="middle">${palette[2]}</text>
+  </svg>`;
+  return "data:image/svg+xml;utf8," + encodeURIComponent(svg);
+}
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, {
     headers: { "Content-Type": "application/json" },
-    ...options,
+    ...opts,
   });
   const data = await res.json();
-  if (!res.ok || !data.ok) {
-    throw new Error(data.error || `HTTP ${res.status}`);
-  }
+  if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
 
-function cartTotalSatang() {
-  let sum = 0;
-  for (const item of cart.values()) sum += item.price_satang * item.qty;
-  return sum;
+function toast(msg) {
+  document.getElementById("toast-msg").textContent = msg;
 }
 
-function syncCustomerScreen(type = "CART_UPDATE", extra = {}) {
-  dualChannel.postMessage({
-    type,
-    shopName,
-    items: Array.from(cart.values()),
-    totalSatang: cartTotalSatang(),
+function syncCustomerScreen(mode, extra = {}) {
+  if (!screenBus) return;
+  const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+  screenBus.postMessage({
+    type: mode,
+    shop_name: shopName,
+    items: cart,
+    total_satang: totalSatang,
+    total_baht: satangToBaht(totalSatang),
     ...extra,
   });
 }
 
-function updateChangePreview() {
-  const total = cartTotalSatang();
-  const cashBaht = Number.parseFloat(document.getElementById("cash-input").value || "0");
-  const cashSatang = Math.round(cashBaht * 100);
-  const diff = cashSatang - total;
-  document.getElementById("change-preview").textContent = diff >= 0 ? fmtBaht(diff) : "0.00";
-}
-
-function renderCart() {
-  const listEl = document.getElementById("cart-list");
-  const items = Array.from(cart.values());
-  if (items.length === 0) {
-    listEl.innerHTML = `<div style="padding:18px; color:#94a3b8; text-align:center;">ยังไม่มีสินค้าในตะกร้า — ยิงบาร์โค้ดหรือคลิกสินค้าด้านซ้าย</div>`;
-  } else {
-    listEl.innerHTML = items
-      .map(
-        (it) => `
-      <div class="cart-row">
-        <div><strong>${it.name}</strong><br/><small style="color:#94a3b8;">${fmtBaht(it.price_satang)} ฿</small></div>
-        <div class="qty-box">
-          <button type="button" data-dec="${it.barcode}">-</button>
-          <span>${it.qty}</span>
-          <button type="button" data-inc="${it.barcode}">+</button>
-        </div>
-        <strong>${fmtBaht(it.price_satang * it.qty)} ฿</strong>
-      </div>`
-      )
-      .join("");
-  }
-
-  listEl.querySelectorAll("[data-inc]").forEach((btn) =>
-    btn.addEventListener("click", () => addBarcodeToCart(btn.dataset.inc))
-  );
-  listEl.querySelectorAll("[data-dec]").forEach((btn) =>
+function renderCategoryBar() {
+  const bar = document.getElementById("category-bar");
+  const dynamicCats = [...new Set(catalog.map((p) => p.category || "ทั่วไป"))];
+  const allTabs = [...new Set([...BASE_CATEGORIES, ...dynamicCats])];
+  bar.innerHTML = allTabs.map((c) => {
+    const cls = ["cat-pill"];
+    if (c === "⚠️ ใกล้หมด") cls.push("alert-pill");
+    if (c === activeCategory) cls.push("active");
+    return `<button type="button" class="${cls.join(" ")}" data-cat="${c}">${c}</button>`;
+  }).join("");
+  bar.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const code = btn.dataset.dec;
-      const cur = cart.get(code);
-      if (!cur) return;
-      if (cur.qty <= 1) cart.delete(code);
-      else cur.qty -= 1;
-      renderCart();
-    })
-  );
-
-  const total = cartTotalSatang();
-  document.getElementById("cart-total").textContent = fmtBaht(total);
-  updateChangePreview();
-  syncCustomerScreen("CART_UPDATE");
+      activeCategory = btn.dataset.cat;
+      renderCategoryBar();
+      renderProducts();
+    });
+  });
 }
 
 function renderProducts() {
   const grid = document.getElementById("product-grid");
-  const filtered = searchKeyword ? catalog.filter((p) => p.name.toLowerCase().includes(searchKeyword) || p.barcode.includes(searchKeyword)) : catalog;
-  grid.innerHTML = filtered
-    .map(
-      (p) => `
-    <button type="button" class="prod-card" data-code="${p.barcode}">
-      <span class="p-name">${p.name}</span>
-      <div class="p-meta">
-        <span>คลัง: ${p.stock_qty}</span>
-        <span class="p-price">${fmtBaht(p.price_satang)} ฿</span>
-      </div>
-    </button>`
-    )
-    .join("");
+  const filtered = catalog.filter((p) => {
+    if (activeCategory === "⚠️ ใกล้หมด" && !p.is_low_stock) return false;
+    if (activeCategory !== "ทั้งหมด" && activeCategory !== "⚠️ ใกล้หมด" && (p.category || "ทั่วไป") !== activeCategory) return false;
+    if (searchKeyword) {
+      const hay = `${p.name} ${p.barcode} ${p.category || ""}`.toLowerCase();
+      if (!hay.includes(searchKeyword)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div class="badge" style="grid-column:1/-1;">ไม่พบสินค้าในหมวดหรือคำค้นหานี้</div>`;
+    return;
+  }
+
+  grid.innerHTML = filtered.map((p) => {
+    const imgSrc = p.image_data && p.image_data.startsWith("data:image") ? p.image_data : categorySvgDataUri(p.category);
+    const stockCls = p.stock_qty <= 0 ? "zero" : (p.is_low_stock ? "low" : "");
+    const cardCls = p.stock_qty <= 0 ? "prod-card out-of-stock" : (p.is_low_stock ? "prod-card low-stock" : "prod-card");
+    const stockTxt = p.stock_qty <= 0 ? "หมด" : (p.is_low_stock ? `⚠️ เหลือ ${p.stock_qty}` : `คลัง ${p.stock_qty}`);
+    return `
+      <button type="button" class="${cardCls}" data-code="${p.barcode}">
+        <div class="prod-thumb">
+          <img src="${imgSrc}" alt="${p.name}" loading="lazy" />
+          <span class="cat-tag">${p.category || "ทั่วไป"}</span>
+          <span class="stock-tag ${stockCls}">${stockTxt}</span>
+        </div>
+        <div class="prod-title">${p.name}</div>
+        <div class="prod-meta">
+          <span class="prod-price">฿${satangToBaht(p.price_satang)}</span>
+          <span class="prod-profit">กำไร +฿${satangToBaht(p.unit_profit_satang)}</span>
+        </div>
+      </button>
+    `;
+  }).join("");
 
   grid.querySelectorAll(".prod-card").forEach((card) => {
-    card.addEventListener("click", () => addBarcodeToCart(card.dataset.code));
+    card.addEventListener("click", () => addToCart(card.dataset.code, 1));
   });
 }
 
-function addBarcodeToCart(barcode) {
-  const clean = barcode.trim();
-  if (!clean) return;
-  const prod = catalog.find((p) => p.barcode === clean);
+function addToCart(barcode, delta = 1) {
+  const prod = catalog.find((x) => x.barcode === barcode);
   if (!prod) {
-    toast(`ไม่พบบาร์โค้ด ${clean} ในคลังสินค้า`);
+    toast(`ไม่พบรหัสบาร์โค้ด ${barcode}`);
     return;
   }
-  const existing = cart.get(clean);
-  const nextQty = (existing ? existing.qty : 0) + 1;
+  const existing = cart.find((x) => x.barcode === barcode);
+  const nextQty = (existing ? existing.qty : 0) + delta;
   if (nextQty > prod.stock_qty) {
-    toast(`สต็อก ${prod.name} เหลือเพียง ${prod.stock_qty} ชิ้น`);
+    toast(`สต็อก "${prod.name}" มีเพียง ${prod.stock_qty} ชิ้น`);
     return;
   }
-  cart.set(clean, { ...prod, qty: nextQty });
-  toast(`เพิ่ม ${prod.name} (${nextQty} ชิ้น)`);
+  if (existing) {
+    existing.qty = nextQty;
+    if (existing.qty <= 0) cart = cart.filter((x) => x.barcode !== barcode);
+  } else if (delta > 0) {
+    cart.push({
+      barcode: prod.barcode,
+      name: prod.name,
+      price_satang: prod.price_satang,
+      cost_satang: prod.cost_satang || 0,
+      qty: delta,
+    });
+  }
   renderCart();
+  syncCustomerScreen("CART_UPDATE");
+}
+
+function renderCart() {
+  const tbody = document.getElementById("cart-body");
+  if (cart.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4" style="color:#64748b; text-align:center; padding:14px;">ยังไม่มีสินค้าในตะกร้า</td></tr>`;
+  } else {
+    tbody.innerHTML = cart.map((it) => `
+      <tr>
+        <td><strong>${it.name}</strong><br/><small style="color:#94a3b8;">฿${satangToBaht(it.price_satang)}</small></td>
+        <td>
+          <button type="button" data-act="dec" data-code="${it.barcode}" style="padding:2px 7px;">-</button>
+          <strong style="margin:0 6px;">${it.qty}</strong>
+          <button type="button" data-act="inc" data-code="${it.barcode}" style="padding:2px 7px;">+</button>
+        </td>
+        <td>฿${satangToBaht(it.price_satang * it.qty)}</td>
+        <td><button type="button" data-act="del" data-code="${it.barcode}" class="danger" style="padding:2px 6px;">✕</button></td>
+      </tr>
+    `).join("");
+    tbody.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => {
+        const code = b.dataset.code;
+        if (b.dataset.act === "inc") addToCart(code, 1);
+        else if (b.dataset.act === "dec") addToCart(code, -1);
+        else {
+          cart = cart.filter((x) => x.barcode !== code);
+          renderCart();
+          syncCustomerScreen("CART_UPDATE");
+        }
+      });
+    });
+  }
+  const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+  const profitSatang = cart.reduce((s, i) => s + (i.price_satang - (i.cost_satang || 0)) * i.qty, 0);
+  document.getElementById("cart-total").textContent = `฿${satangToBaht(totalSatang)}`;
+  document.getElementById("cart-profit-hint").textContent = `กำไรประมาณการบิลนี้: ฿${satangToBaht(profitSatang)}`;
 }
 
 async function refreshAll() {
-  const health = await api("/api/health");
+  const [health, prodData, st] = await Promise.all([
+    api("/api/health"),
+    api("/api/products"),
+    api("/api/status"),
+  ]);
   shopName = health.shop_name;
   promptPayId = health.promptpay_id || "";
   document.getElementById("shop-title").textContent = shopName;
 
-  const [{ products }, status] = await Promise.all([api("/api/products"), api("/api/status")]);
-  catalog = products;
-  openShift = status.open_shift;
+  catalog = prodData.products || [];
+  openShift = st.open_shift;
+  heldBills = st.holds || [];
 
-  const badge = document.getElementById("shift-badge");
-  if (openShift) {
-    badge.textContent = `กะเปิดอยู่: ${openShift.cashier_name} (ตั้งต้น ${fmtBaht(openShift.opening_cash_satang)} ฿)`;
-    badge.className = "badge open";
-  } else {
-    badge.textContent = "ยังไม่เปิดกะลิ้นชัก";
-    badge.className = "badge";
-  }
+  document.getElementById("shift-badge").textContent = openShift
+    ? `🟢 กะเปิดอยู่ (${openShift.cashier_name}) · เงินตั้งต้น ฿${satangToBaht(openShift.opening_cash_satang)}`
+    : `⚪ ยังไม่ได้เปิดกะลิ้นชัก (ขายปกติได้ หรือกดเปิดกะเพื่อกระทบยอดเงินทอน)`;
 
-  document.getElementById("kpi-sales").textContent = fmtBaht(status.summary.net_sales_satang);
-  document.getElementById("kpi-count").textContent = String(status.summary.paid_count);
-  renderProducts();
+  const sum = st.summary || {};
+  const netSales = sum.net_sales_satang ?? sum.total_sales_satang ?? 0;
+  const paidCount = sum.paid_count ?? sum.receipt_count ?? 0;
+  document.getElementById("kpi-sales").textContent = `฿${satangToBaht(netSales)}`;
+  document.getElementById("kpi-bills").textContent = `${paidCount} บิลสำเร็จ`;
+  document.getElementById("kpi-profit").textContent = `฿${satangToBaht(sum.gross_profit_satang || 0)}`;
+  document.getElementById("kpi-margin").textContent = `Margin ${(sum.gross_margin_pct || 0).toFixed(1)}%`;
+  document.getElementById("kpi-lowstock").textContent = `${sum.low_stock_count || 0} รายการ`;
+  document.getElementById("kpi-holds").textContent = `${heldBills.length} บิล`;
+  document.getElementById("hold-btn-count").textContent = String(heldBills.length);
 
-  const histEl = document.getElementById("history-list");
-  histEl.innerHTML = status.recent_receipts
-    .map(
-      (r) => `
-    <div class="hist-item">
-      <div><strong>${r.receipt_no}</strong> [${r.payment_method}] — ${fmtBaht(r.total_satang)} ฿ (${r.status})</div>
-      ${
-        r.status === "PAID" && r.doc_type === "SALE"
-          ? `<button type="button" class="danger" data-void="${r.id}" style="padding:4px 8px; font-size:0.75rem;">ยกเลิกบิล (Void)</button>`
-          : ""
-      }
-    </div>`
-    )
-    .join("");
-
-  histEl.querySelectorAll("[data-void]").forEach((btn) => {
+  const recentBox = document.getElementById("recent-list");
+  recentBox.innerHTML = (st.recent_receipts || []).slice(0, 8).map((r) => {
+    const rid = r.id ?? r.receipt_id;
+    const isVoid = r.status === "VOIDED";
+    return `<div class="badge" style="display:flex; justify-content:space-between; align-items:center;">
+      <span>#${r.receipt_no || rid} · ฿${satangToBaht(r.total_satang)} (${r.payment_method}) ${isVoid ? "❌ VOID" : ""}</span>
+      ${!isVoid ? `<button type="button" data-void="${rid}" class="danger" style="padding:2px 7px; font-size:0.74rem;">ยกเลิกบิล</button>` : ""}
+    </div>`;
+  }).join("");
+  recentBox.querySelectorAll("button[data-void]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       try {
-        await api("/api/void", {
-          method: "POST",
-          body: JSON.stringify({ receipt_id: Number(btn.dataset.void) }),
-        });
-        toast("ยกเลิกบิลและคืนสต็อกอัตโนมัติเรียบร้อย");
+        await api("/api/void", { method: "POST", body: JSON.stringify({ receipt_id: Number(btn.dataset.void) }) });
+        toast("ยกเลิกบิลและคืนสต็อกสินค้าเข้าคลังเรียบร้อย");
         await refreshAll();
       } catch (err) {
-        toast(`ยกเลิกไม่ได้: ${err.message}`);
+        toast(`ยกเลิกไม่สำเร็จ: ${err.message}`);
       }
     });
   });
+
+  renderCategoryBar();
+  renderProducts();
+  renderCart();
 }
 
-async function executeCheckout(method) {
-  if (cart.size === 0) {
-    toast("กรุณาเลือกสินค้าลงตะกร้าก่อนชำระเงิน");
+// Checkout Cash & PromptPay QR
+async function submitCheckout(method, cashBahtStr) {
+  if (cart.length === 0) {
+    toast("กรุณาเลือกสินค้าใส่ตะกร้าก่อนชำระเงิน");
     return;
   }
-  const total = cartTotalSatang();
-  let cashSatang = total;
-  if (method === "CASH") {
-    const rawVal = document.getElementById("cash-input").value;
-    cashSatang = rawVal ? Math.round(Number.parseFloat(rawVal) * 100) : total;
-  }
-
-  try {
-    const res = await api("/api/checkout", {
-      method: "POST",
-      body: JSON.stringify({
-        items: Array.from(cart.values()).map((i) => ({ barcode: i.barcode, qty: i.qty })),
-        payment_method: method,
-        cash_received_satang: cashSatang,
-      }),
-    });
-    document.getElementById("slip-preview").textContent = res.slip_preview;
-    const change = res.receipt.change_satang;
-    toast(`ออกบิล ${res.receipt.receipt_no} สำเร็จ! เงินทอน ${fmtBaht(change)} บาท`);
-    cart.clear();
-    document.getElementById("cash-input").value = "";
-    renderCart();
-    syncCustomerScreen("PAID_DONE", { changeSatang: change });
-    await refreshAll();
-    document.getElementById("barcode-input").focus();
-  } catch (err) {
-    toast(`ชำระเงินไม่สำเร็จ: ${err.message}`);
-  }
+  const res = await api("/api/checkout", {
+    method: "POST",
+    body: JSON.stringify({
+      items: cart.map((i) => ({ barcode: i.barcode, qty: i.qty })),
+      payment_method: method,
+      cash_received_baht: cashBahtStr,
+    }),
+  });
+  document.getElementById("slip-preview").textContent = res.slip_preview;
+  const changeSatang = res.receipt.change_satang || 0;
+  toast(`ชำระสำเร็จ! เลขที่ ${res.receipt.receipt_no || res.receipt.id} · เงินทอน ฿${satangToBaht(changeSatang)}`);
+  cart = [];
+  document.getElementById("cash-input").value = "";
+  syncCustomerScreen("PAID_DONE", { change_baht: satangToBaht(changeSatang) });
+  await refreshAll();
 }
 
-document.getElementById("barcode-form").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  const input = document.getElementById("barcode-input");
-  addBarcodeToCart(input.value);
-  input.value = "";
+document.getElementById("btn-pay-cash").addEventListener("click", async () => {
+  try {
+    const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+    const raw = document.getElementById("cash-input").value.trim() || (totalSatang / 100).toFixed(2);
+    await submitCheckout("CASH", raw);
+  } catch (err) {
+    toast(`ชำระเงินสดไม่สำเร็จ: ${err.message}`);
+  }
 });
 
-document.getElementById("cash-input").addEventListener("input", updateChangePreview);
-
-document.querySelectorAll("[data-bank]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const total = cartTotalSatang();
-    const val = btn.dataset.bank === "EXACT" ? total / 100 : Number(btn.dataset.bank);
-    document.getElementById("cash-input").value = val.toFixed(2);
-    updateChangePreview();
-  });
-});
-
-document.getElementById("btn-clear-cart").addEventListener("click", () => {
-  cart.clear();
-  renderCart();
-});
-
-document.getElementById("btn-pay-cash").addEventListener("click", () => executeCheckout("CASH"));
-
+const qrModal = document.getElementById("qr-modal");
 document.getElementById("btn-pay-qr").addEventListener("click", async () => {
-  const total = cartTotalSatang();
-  if (total <= 0) {
-    toast("ตะกร้าว่างเปล่า ไม่สามารถสร้าง QR ได้");
+  const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+  if (totalSatang <= 0) {
+    toast("ตะกร้าว่าง ไม่สามารถสร้าง QR ได้");
     return;
   }
   try {
     const qr = await api("/api/promptpay-qr", {
       method: "POST",
-      body: JSON.stringify({ amount_satang: total }),
+      body: JSON.stringify({ amount_satang: totalSatang }),
     });
-    document.getElementById("qr-amount-label").textContent = qr.amount_baht;
+    document.getElementById("qr-amount-label").textContent = `฿${qr.amount_baht}`;
     document.getElementById("qr-svg-box").innerHTML = qr.qr_svg;
-    document.getElementById("qr-modal").classList.remove("hidden");
-    syncCustomerScreen("SHOW_QR", { amountBaht: qr.amount_baht, qrSvg: qr.qr_svg });
+    document.getElementById("qr-target-label").textContent = `บัญชีพร้อมเพย์: ${qr.promptpay_id}`;
+    qrModal.classList.remove("hidden");
+    syncCustomerScreen("SHOW_QR", { qr_svg: qr.qr_svg, amount_baht: qr.amount_baht });
   } catch (err) {
     toast(`สร้าง QR ไม่สำเร็จ: ${err.message}`);
   }
 });
 
 document.getElementById("btn-confirm-qr").addEventListener("click", async () => {
-  document.getElementById("qr-modal").classList.add("hidden");
-  await executeCheckout("PROMPTPAY");
+  try {
+    const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+    qrModal.classList.add("hidden");
+    await submitCheckout("PROMPTPAY", (totalSatang / 100).toFixed(2));
+  } catch (err) {
+    toast(`บันทึกบิลโอนไม่สำเร็จ: ${err.message}`);
+  }
 });
-
 document.getElementById("btn-cancel-qr").addEventListener("click", () => {
-  document.getElementById("qr-modal").classList.add("hidden");
+  qrModal.classList.add("hidden");
   syncCustomerScreen("CART_UPDATE");
 });
 
-document.getElementById("btn-dual-screen").addEventListener("click", () => {
-  window.open("/customer.html", "pos_customer_screen", "width=900,height=620");
-  setTimeout(() => syncCustomerScreen("CART_UPDATE"), 400);
+// Hold Bill (Park & Recall)
+async function parkCurrentCart() {
+  if (cart.length === 0) {
+    toast("ไม่มีสินค้าในตะกร้าให้พักบิล");
+    return;
+  }
+  const note = window.prompt("ป้ายช่วยจำบิลพัก (เช่น ลูกค้าไปหยิบน้ำปลา):", "") ?? "";
+  try {
+    const res = await api("/api/holds", {
+      method: "POST",
+      body: JSON.stringify({ note, items: cart.map((i) => ({ barcode: i.barcode, qty: i.qty })) }),
+    });
+    cart = [];
+    syncCustomerScreen("CART_UPDATE");
+    toast(`พักบิล "${res.hold.note}" ลงฐานข้อมูลเรียบร้อย!`);
+    await refreshAll();
+  } catch (err) {
+    toast(`พักบิลไม่สำเร็จ: ${err.message}`);
+  }
+}
+
+const holdsModal = document.getElementById("holds-modal");
+function openHoldsModal() {
+  const box = document.getElementById("holds-list");
+  if (heldBills.length === 0) {
+    box.innerHTML = `<div class="badge">ไม่มีรายการพักบิลค้างอยู่</div>`;
+  } else {
+    box.innerHTML = heldBills.map((h) => `
+      <div class="badge" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div>
+          <strong>#${h.id} · ${h.note}</strong><br/>
+          <small style="color:#94a3b8;">${h.items.length} รายการ · รวม ฿${satangToBaht(h.total_satang)}</small>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="primary" data-pop="${h.id}">▶️ เรียกคืน</button>
+          <button type="button" class="danger" data-delhold="${h.id}">ลบ</button>
+        </div>
+      </div>
+    `).join("");
+    box.querySelectorAll("button[data-pop]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        const res = await api("/api/holds/pop", { method: "POST", body: JSON.stringify({ hold_id: Number(b.dataset.pop) }) });
+        cart = res.hold.items.map((it) => {
+          const found = catalog.find((p) => p.barcode === it.barcode);
+          return { ...it, cost_satang: found ? found.cost_satang : 0 };
+        });
+        holdsModal.classList.add("hidden");
+        syncCustomerScreen("CART_UPDATE");
+        toast(`เรียกคืนบิล "${res.hold.note}" เข้าตะกร้าแล้ว`);
+        await refreshAll();
+      });
+    });
+    box.querySelectorAll("button[data-delhold]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await api("/api/holds/delete", { method: "POST", body: JSON.stringify({ hold_id: Number(b.dataset.delhold) }) });
+        await refreshAll();
+        openHoldsModal();
+      });
+    });
+  }
+  holdsModal.classList.remove("hidden");
+}
+
+document.getElementById("btn-hold-cart").addEventListener("click", parkCurrentCart);
+document.getElementById("btn-open-holds").addEventListener("click", openHoldsModal);
+document.getElementById("kpi-holds-card").addEventListener("click", openHoldsModal);
+document.getElementById("btn-close-holds").addEventListener("click", () => holdsModal.classList.add("hidden"));
+
+document.getElementById("kpi-lowstock-card").addEventListener("click", () => {
+  activeCategory = "⚠️ ใกล้หมด";
+  renderCategoryBar();
+  renderProducts();
 });
 
-// Modals: Product, Shift, History
+// Analytics & SVG Bar Chart Modal
+const analyticsModal = document.getElementById("analytics-modal");
+async function openAnalyticsModal() {
+  const data = await api("/api/analytics");
+  const a = data.analytics;
+  document.getElementById("analytics-summary-cards").innerHTML = `
+    <div class="badge">ยอดขายรวมวันนี้: <strong style="color:#38bdf8;">฿${satangToBaht(a.revenue_satang)}</strong></div>
+    <div class="badge">ต้นทุนสินค้าที่ขาย: <strong>฿${satangToBaht(a.cost_satang)}</strong></div>
+    <div class="badge">กำไรขั้นต้นสุทธิ: <strong style="color:#34d399;">฿${satangToBaht(a.gross_profit_satang)}</strong></div>
+    <div class="badge">อัตรากำไรขั้นต้น: <strong style="color:#86efac;">${a.gross_margin_pct.toFixed(1)}%</strong></div>
+  `;
+
+  const cats = a.category_breakdown || [];
+  const chartBox = document.getElementById("analytics-svg-chart");
+  if (cats.length === 0) {
+    chartBox.innerHTML = `<small style="color:#94a3b8;">ยังไม่มีข้อมูลการขายในวันนี้ — ลองคิดเงินอย่างน้อย 1 บิลเพื่อดูกราฟแยกหมวดหมู่</small>`;
+  } else {
+    const maxRev = Math.max(...cats.map((c) => c.revenue_satang), 100);
+    const rowH = 44;
+    const svgH = cats.length * rowH + 16;
+    const bars = cats.map((c, idx) => {
+      const y = 10 + idx * rowH;
+      const revW = Math.max(4, Math.round((c.revenue_satang / maxRev) * 260));
+      const profW = Math.max(2, Math.round((Math.max(0, c.profit_satang) / maxRev) * 260));
+      return `
+        <text x="4" y="${y + 15}" fill="#e2e8f0" font-size="12" font-weight="bold">${c.category} (${c.units_sold} ชิ้น)</text>
+        <rect x="145" y="${y + 3}" width="${revW}" height="11" rx="4" fill="#38bdf8"/>
+        <rect x="145" y="${y + 17}" width="${profW}" height="11" rx="4" fill="#10b981"/>
+        <text x="${152 + revW}" y="${y + 13}" fill="#bae6fd" font-size="11">ขาย ฿${satangToBaht(c.revenue_satang)}</text>
+        <text x="${152 + profW}" y="${y + 27}" fill="#86efac" font-size="11">กำไร ฿${satangToBaht(c.profit_satang)}</text>
+      `;
+    }).join("");
+    chartBox.innerHTML = `<svg viewBox="0 0 520 ${svgH}" width="100%" height="${svgH}">${bars}</svg>`;
+  }
+
+  const lowBox = document.getElementById("analytics-lowstock-list");
+  const lows = data.low_stock_items || [];
+  lowBox.innerHTML = lows.length === 0
+    ? `<div class="badge" style="color:#86efac;">✅ สต็อกสินค้าทุกรายการอยู่ในเกณฑ์ปกติ</div>`
+    : lows.map((p) => `<div class="badge" style="border-color:#f59e0b;">⚠️ <strong>${p.name}</strong> (${p.category}) — เหลือ <strong>${p.stock_qty}</strong> ชิ้น (จุดเตือน &lt;= ${p.reorder_point})</div>`).join("");
+
+  analyticsModal.classList.remove("hidden");
+}
+
+document.getElementById("btn-analytics").addEventListener("click", openAnalyticsModal);
+document.getElementById("kpi-profit-card").addEventListener("click", openAnalyticsModal);
+document.getElementById("btn-close-analytics").addEventListener("click", () => analyticsModal.classList.add("hidden"));
+
+// Product Modal + Client-Side Canvas Image Resizer (<= 160x160 JPEG Data URL)
 const prodModal = document.getElementById("prod-modal");
-document.getElementById("btn-add-prod").addEventListener("click", () => prodModal.classList.remove("hidden"));
+function updateMarginPreview() {
+  const price = parseFloat(document.getElementById("p-price").value || "0");
+  const cost = parseFloat(document.getElementById("p-cost").value || "0");
+  const profit = price - cost;
+  const pct = price > 0 ? ((profit / price) * 100).toFixed(1) : "0.0";
+  document.getElementById("p-margin-preview").textContent = `กำไรต่อชิ้น: ฿${profit.toFixed(2)} (${pct}%)`;
+}
+document.getElementById("p-price").addEventListener("input", updateMarginPreview);
+document.getElementById("p-cost").addEventListener("input", updateMarginPreview);
+
+function renderImagePreview() {
+  const box = document.getElementById("p-img-preview");
+  if (draftImageData) {
+    box.innerHTML = `<img src="${draftImageData}" alt="preview" />`;
+  } else {
+    box.innerHTML = `<small style="color:#64748b;">ยังไม่ได้เลือกรูปถ่าย (ใช้ภาพเวกเตอร์ประจำหมวดหมู่)</small>`;
+  }
+}
+
+document.getElementById("p-image-file").addEventListener("change", (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 160;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      draftImageData = canvas.toDataURL("image/jpeg", 0.82);
+      renderImagePreview();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+document.getElementById("btn-clear-img").addEventListener("click", () => {
+  draftImageData = "";
+  document.getElementById("p-image-file").value = "";
+  renderImagePreview();
+});
+
+document.getElementById("btn-add-prod").addEventListener("click", () => {
+  draftImageData = "";
+  renderImagePreview();
+  updateMarginPreview();
+  prodModal.classList.remove("hidden");
+});
 document.getElementById("btn-close-prod").addEventListener("click", () => prodModal.classList.add("hidden"));
+
+document.getElementById("p-barcode").addEventListener("change", (ev) => {
+  const found = catalog.find((x) => x.barcode === ev.target.value.trim());
+  if (found) {
+    document.getElementById("p-name").value = found.name;
+    document.getElementById("p-category").value = found.category || "ทั่วไป";
+    document.getElementById("p-price").value = (found.price_satang / 100).toFixed(2);
+    document.getElementById("p-cost").value = ((found.cost_satang || 0) / 100).toFixed(2);
+    document.getElementById("p-stock").value = String(found.stock_qty);
+    document.getElementById("p-reorder").value = String(found.reorder_point ?? 5);
+    draftImageData = found.image_data || "";
+    renderImagePreview();
+    updateMarginPreview();
+  }
+});
+
 document.getElementById("prod-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
     await api("/api/products", {
       method: "POST",
       body: JSON.stringify({
-        barcode: document.getElementById("p-barcode").value,
-        name: document.getElementById("p-name").value,
+        barcode: document.getElementById("p-barcode").value.trim(),
+        name: document.getElementById("p-name").value.trim(),
+        category: document.getElementById("p-category").value,
         price_baht: document.getElementById("p-price").value,
+        cost_baht: document.getElementById("p-cost").value || "0.00",
         stock_qty: Number(document.getElementById("p-stock").value),
+        reorder_point: Number(document.getElementById("p-reorder").value),
+        image_data: draftImageData,
       }),
     });
     prodModal.classList.add("hidden");
     ev.target.reset();
+    draftImageData = "";
+    toast("บันทึกข้อมูลสินค้า รูปภาพ และราคาทุนเรียบร้อย!");
     await refreshAll();
-    toast("บันทึกข้อมูลสินค้าเรียบร้อย");
   } catch (err) {
-    toast(`บันทึกไม่สำเร็จ: ${err.message}`);
+    toast(`บันทึกสินค้าไม่สำเร็จ: ${err.message}`);
   }
 });
 
-const shiftModal = document.getElementById("shift-modal");
-document.getElementById("btn-shift").addEventListener("click", () => {
-  document.getElementById("shift-open-section").classList.toggle("hidden", Boolean(openShift));
-  document.getElementById("shift-close-section").classList.toggle("hidden", !openShift);
-  if (openShift) {
-    document.getElementById("shift-info-text").textContent =
-      `กะปัจจุบันโดย ${openShift.cashier_name} | เงินทอนตั้งต้น ${fmtBaht(openShift.opening_cash_satang)} บาท`;
-  }
-  shiftModal.classList.remove("hidden");
-});
-document.getElementById("btn-close-shift-modal").addEventListener("click", () => shiftModal.classList.add("hidden"));
-
-document.getElementById("btn-do-open-shift").addEventListener("click", async () => {
+document.getElementById("csv-file-input").addEventListener("change", async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
   try {
-    await api("/api/shifts/open", {
+    const csvText = await file.text();
+    const res = await api("/api/products/import-csv", {
       method: "POST",
-      body: JSON.stringify({
-        cashier_name: document.getElementById("s-cashier").value,
-        opening_cash_baht: document.getElementById("s-opening").value,
-      }),
+      body: JSON.stringify({ csv_text: csvText }),
     });
-    shiftModal.classList.add("hidden");
-    await refreshAll();
-    toast("เปิดกะขายของเรียบร้อย");
-  } catch (err) {
-    toast(`เปิดกะไม่ได้: ${err.message}`);
-  }
-});
-
-document.getElementById("btn-do-close-shift").addEventListener("click", async () => {
-  try {
-    const res = await api("/api/shifts/close", {
-      method: "POST",
-      body: JSON.stringify({
-        shift_id: openShift.id,
-        actual_cash_baht: document.getElementById("s-actual").value || "0",
-      }),
-    });
-    shiftModal.classList.add("hidden");
-    const v = res.shift.variance_satang;
-    const diffLabel = v === 0 ? "เงินตรงเป๊ะ 0.00 ฿" : v > 0 ? `เงินเกิน +${fmtBaht(v)} ฿` : `เงินขาด ${fmtBaht(v)} ฿`;
-    toast(`ปิดกะสำเร็จ! คาดหวัง ${fmtBaht(res.shift.expected_cash_satang)} ฿ (${diffLabel})`);
+    prodModal.classList.add("hidden");
+    toast(`นำเข้าไฟล์ CSV สำเร็จ ${res.imported_count} รายการ!`);
     await refreshAll();
   } catch (err) {
-    toast(`ปิดกะไม่ได้: ${err.message}`);
+    toast(`นำเข้า CSV ไม่สำเร็จ: ${err.message}`);
   }
+  ev.target.value = "";
 });
 
-const histModal = document.getElementById("history-modal");
-document.getElementById("btn-history").addEventListener("click", () => histModal.classList.remove("hidden"));
-document.getElementById("btn-close-history").addEventListener("click", () => histModal.classList.add("hidden"));
-
-// Keyboard shortcuts for rapid cashier work
-window.addEventListener("keydown", (ev) => {
-  if (ev.key === "F2") {
-    ev.preventDefault();
-    document.getElementById("barcode-input").focus();
-  } else if (ev.key === "F9") {
-    ev.preventDefault();
-    executeCheckout("CASH");
-  } else if (ev.key === "F10") {
-    ev.preventDefault();
-    document.getElementById("btn-pay-qr").click();
-  }
-});
-
-refreshAll();
-renderCart();
-
-// Search filter, Settings Modal (PromptPay change), and CSV Bulk Import
-document.getElementById("search-filter")?.addEventListener("input", (ev) => {
+// Search, Barcode Form, Quick Cash, Shift & Settings Modals
+document.getElementById("search-filter").addEventListener("input", (ev) => {
   searchKeyword = ev.target.value.trim().toLowerCase();
   renderProducts();
 });
 
+document.getElementById("barcode-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const inp = document.getElementById("barcode-input");
+  const code = inp.value.trim();
+  if (code) addToCart(code, 1);
+  inp.value = "";
+});
+
+document.getElementById("btn-clear-cart").addEventListener("click", () => {
+  cart = [];
+  renderCart();
+  syncCustomerScreen("CART_UPDATE");
+});
+
+document.querySelectorAll("button[data-cash]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const totalSatang = cart.reduce((s, i) => s + i.price_satang * i.qty, 0);
+    document.getElementById("cash-input").value = btn.dataset.cash === "EXACT"
+      ? (totalSatang / 100).toFixed(2)
+      : btn.dataset.cash;
+  });
+});
+
+const shiftModal = document.getElementById("shift-modal");
+document.getElementById("btn-shift").addEventListener("click", () => {
+  document.getElementById("shift-open-fields").classList.toggle("hidden", Boolean(openShift));
+  document.getElementById("shift-close-fields").classList.toggle("hidden", !openShift);
+  shiftModal.classList.remove("hidden");
+});
+document.getElementById("btn-close-shift").addEventListener("click", () => shiftModal.classList.add("hidden"));
+document.getElementById("shift-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    if (!openShift) {
+      await api("/api/shifts/open", {
+        method: "POST",
+        body: JSON.stringify({
+          cashier_name: document.getElementById("s-cashier").value,
+          opening_cash_baht: document.getElementById("s-opening").value,
+        }),
+      });
+      toast("เปิดกะเงินสดเรียบร้อย");
+    } else {
+      const res = await api("/api/shifts/close", {
+        method: "POST",
+        body: JSON.stringify({
+          shift_id: openShift.id,
+          actual_cash_baht: document.getElementById("s-actual").value,
+        }),
+      });
+      toast(`ปิดกะสำเร็จ · ส่วนต่างเงินสด: ฿${satangToBaht(res.shift.variance_satang)}`);
+    }
+    shiftModal.classList.add("hidden");
+    await refreshAll();
+  } catch (err) {
+    toast(`จัดการกะไม่สำเร็จ: ${err.message}`);
+  }
+});
+
 const settingsModal = document.getElementById("settings-modal");
-document.getElementById("btn-settings")?.addEventListener("click", () => {
+document.getElementById("btn-settings").addEventListener("click", () => {
   document.getElementById("cfg-shop-name").value = shopName;
   document.getElementById("cfg-promptpay").value = promptPayId;
   settingsModal.classList.remove("hidden");
 });
-document.getElementById("btn-close-settings")?.addEventListener("click", () => {
-  settingsModal.classList.add("hidden");
-});
-document.getElementById("settings-form")?.addEventListener("submit", async (ev) => {
+document.getElementById("btn-close-settings").addEventListener("click", () => settingsModal.classList.add("hidden"));
+document.getElementById("settings-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
     const res = await api("/api/settings", {
@@ -402,37 +636,17 @@ document.getElementById("settings-form")?.addEventListener("submit", async (ev) 
     });
     settingsModal.classList.add("hidden");
     await refreshAll();
-    syncCustomerScreen("CART_UPDATE");
     toast(`อัปเดตพร้อมเพย์เป็น ${res.settings.promptpay_id} เรียบร้อย!`);
   } catch (err) {
     toast(`ตั้งค่าไม่สำเร็จ: ${err.message}`);
   }
 });
 
-// Click existing product barcode in modal -> auto-fill name/price/stock for quick editing!
-document.getElementById("p-barcode")?.addEventListener("change", (ev) => {
-  const found = catalog.find((x) => x.barcode === ev.target.value.trim());
-  if (found) {
-    document.getElementById("p-name").value = found.name;
-    document.getElementById("p-price").value = (found.price_satang / 100).toFixed(2);
-    document.getElementById("p-stock").value = String(found.stock_qty);
-  }
+window.addEventListener("keydown", (ev) => {
+  if (ev.key === "F2") { ev.preventDefault(); document.getElementById("barcode-input").focus(); }
+  else if (ev.key === "F6") { ev.preventDefault(); parkCurrentCart(); }
+  else if (ev.key === "F9") { ev.preventDefault(); document.getElementById("btn-pay-cash").click(); }
+  else if (ev.key === "F10") { ev.preventDefault(); document.getElementById("btn-pay-qr").click(); }
 });
 
-document.getElementById("csv-file-input")?.addEventListener("change", async (ev) => {
-  const file = ev.target.files?.[0];
-  if (!file) return;
-  try {
-    const csvText = await file.text();
-    const res = await api("/api/products/import-csv", {
-      method: "POST",
-      body: JSON.stringify({ csv_text: csvText }),
-    });
-    prodModal.classList.add("hidden");
-    await refreshAll();
-    toast(`นำเข้าสินค้าจาก CSV สำเร็จ ${res.imported_count} รายการ!`);
-  } catch (err) {
-    toast(`นำเข้า CSV ไม่สำเร็จ: ${err.message}`);
-  }
-  ev.target.value = "";
-});
+refreshAll();

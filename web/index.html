@@ -1,144 +1,269 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="th">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Thai Retail POS — Open-Source Cashier Terminal</title>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Thai Retail POS v1.1 — ระบบขายหน้าร้านอัจฉริยะ</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <span>🏪 <span id="shop-title">Thai Retail POS</span></span>
-      <span id="shift-badge" class="badge">ยังไม่เปิดกะลิ้นชัก</span>
+    <div class="brand-group">
+      <div class="brand-logo">฿</div>
+      <div>
+        <h1 id="shop-title">Thai Retail POS</h1>
+        <small id="shift-badge" style="color:#94a3b8;">กำลังตรวจสอบสถานะกะเงินสด...</small>
+      </div>
     </div>
-    <div class="kpi-bar">
-      <span class="badge">ยอดขายสุทธิวันนี้: <strong id="kpi-sales">0.00</strong> ฿</span>
-      <span class="badge">บิลสำเร็จ: <strong id="kpi-count">0</strong></span>
-      <button type="button" id="btn-shift">🔑 เปิด/ปิดกะเงินสด</button>
-      <button type="button" id="btn-add-prod">➕ สินค้า / CSV</button>
+    <div class="top-actions">
+      <a class="btn-link" href="/customer.html" target="_blank">🖥️ จอลูกค้า</a>
+      <button type="button" id="btn-analytics">📊 กำไร &amp; กราฟ</button>
+      <button type="button" id="btn-add-prod">➕ สินค้า / รูป / CSV</button>
       <button type="button" id="btn-settings">⚙️ ตั้งค่า PromptPay</button>
-      <button type="button" id="btn-history">🧾 ประวัติบิล &amp; ยกเลิกบิล</button>
-      <button type="button" id="btn-dual-screen" class="primary">🖥️ เปิดจอลูกค้า (จอ 2)</button>
+      <a class="btn-link" href="/api/backup/sqlite">💾 Backup ข้อมูล</a>
+      <button type="button" id="btn-shift">🔓 เปิดกะ / ปิดกะ</button>
     </div>
   </header>
 
+  <section class="kpi-ribbon">
+    <div class="kpi-card">
+      <div>
+        <div class="kpi-label">ยอดขายสุทธิวันนี้</div>
+        <div class="kpi-val" id="kpi-sales">฿0.00</div>
+        <div class="kpi-sub" id="kpi-bills">0 บิลสำเร็จ</div>
+      </div>
+      <span style="font-size:1.5rem;">🧾</span>
+    </div>
+    <div class="kpi-card clickable" id="kpi-profit-card" title="คลิกดูกราฟกำไรแยกหมวดหมู่">
+      <div>
+        <div class="kpi-label">กำไรขั้นต้น (หักทุน)</div>
+        <div class="kpi-val" id="kpi-profit" style="color:#34d399;">฿0.00</div>
+        <div class="kpi-sub" id="kpi-margin">Margin 0.0%</div>
+      </div>
+      <span style="font-size:1.5rem;">📈</span>
+    </div>
+    <div class="kpi-card clickable" id="kpi-lowstock-card" title="คลิกกรองเฉพาะสินค้าใกล้หมด">
+      <div>
+        <div class="kpi-label">เตือนของใกล้หมดสต็อก</div>
+        <div class="kpi-val" id="kpi-lowstock" style="color:#fbbf24;">0 รายการ</div>
+        <div class="kpi-sub">คลิกเพื่อเช็กรายการซื้อเติม</div>
+      </div>
+      <span style="font-size:1.5rem;">⚠️</span>
+    </div>
+    <div class="kpi-card clickable" id="kpi-holds-card" title="คลิกดูรายการพักบิล">
+      <div>
+        <div class="kpi-label">บิลพักชั่วคราว (Hold)</div>
+        <div class="kpi-val" id="kpi-holds" style="color:#38bdf8;">0 บิล</div>
+        <div class="kpi-sub">กด F6 เพื่อพักตะกร้า</div>
+      </div>
+      <span style="font-size:1.5rem;">⏸️</span>
+    </div>
+  </section>
+
   <main class="workspace">
     <section class="panel">
-      <form id="barcode-form" class="scan-bar">
-        <input id="barcode-input" type="text" placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter (F2 โฟกัสช่องยิง)" autocomplete="off" autofocus />
-        <button type="submit" class="primary">เพิ่มลงตะกร้า</button>
-      </form>
-      <input id="search-filter" type="text" placeholder="🔍 พิมพ์ค้นหาชื่อสินค้าด่วน (กรณีสินค้าไม่มีบาร์โค้ด)..." />
-      <div id="toast-msg" class="badge">พร้อมรับการสแกนบาร์โค้ด — ข้อมูลทุกชิ้นบันทึกถาวรลง SQLite อัตโนมัติ</div>
+      <div class="scan-row">
+        <form id="barcode-form">
+          <input id="barcode-input" autocomplete="off" placeholder="🔫 ยิงบาร์โค้ดแล้วกด Enter (F2)..." />
+        </form>
+        <input id="search-filter" type="text" placeholder="🔍 ค้นหาชื่อสินค้า / รหัส (ไร้บาร์โค้ด)..." />
+      </div>
+      <div id="category-bar" class="category-bar"></div>
+      <div id="toast-msg" class="badge">พร้อมรับการสแกนบาร์โค้ด — ข้อมูล รูปภาพ และต้นทุนบันทึกถาวรลง SQLite</div>
       <div id="product-grid" class="product-grid"></div>
     </section>
 
     <section class="panel">
       <div style="display:flex; justify-content:space-between; align-items:center;">
-        <h3>🛒 รายการคิดเงิน</h3>
-        <button type="button" id="btn-clear-cart" class="danger" style="padding:5px 10px; font-size:0.8rem;">ล้างตะกร้า</button>
+        <h3 style="margin:0; font-size:1rem;">🛒 ตะกร้าคิดเงินปัจจุบัน</h3>
+        <button type="button" id="btn-clear-cart" class="danger" style="padding:4px 9px; font-size:0.78rem;">ล้างตะกร้า</button>
       </div>
 
-      <div id="cart-list" class="cart-list"></div>
+      <div style="max-height:230px; overflow-y:auto;">
+        <table class="cart-table">
+          <thead>
+            <tr><th>สินค้า</th><th>จำนวน</th><th>รวม</th><th></th></tr>
+          </thead>
+          <tbody id="cart-body"></tbody>
+        </table>
+      </div>
 
       <div class="total-box">
-        <span>ยอดสุทธิ</span>
-        <span class="grand"><span id="cart-total">0.00</span> ฿</span>
+        <div>
+          <div style="font-size:0.8rem; color:#cbd5e1;">ยอดสุทธิที่ต้องชำระ</div>
+          <small id="cart-profit-hint" style="color:#86efac;">กำไรประมาณการบิลนี้: ฿0.00</small>
+        </div>
+        <div class="total-amount" id="cart-total">฿0.00</div>
+      </div>
+
+      <div class="hold-row">
+        <button type="button" id="btn-hold-cart" class="warn">⏸️ พักบิลชั่วคราว (F6)</button>
+        <button type="button" id="btn-open-holds">📋 เรียกบิลพัก (<span id="hold-btn-count">0</span>)</button>
       </div>
 
       <div style="display:flex; gap:8px; align-items:center;">
-        <input id="cash-input" type="number" step="0.25" min="0" placeholder="รับเงินสด (บาท)" />
-        <span class="badge" style="white-space:nowrap;">เงินทอน: <strong id="change-preview">0.00</strong> ฿</span>
+        <input id="cash-input" type="number" step="0.01" placeholder="รับเงินสดมา (บาท)..." />
       </div>
-
       <div class="quick-cash">
-        <button type="button" data-bank="EXACT">พอดี</button>
-        <button type="button" data-bank="20">฿20</button>
-        <button type="button" data-bank="50">฿50</button>
-        <button type="button" data-bank="100">฿100</button>
-        <button type="button" data-bank="500">฿500</button>
-        <button type="button" data-bank="1000">฿1,000</button>
+        <button type="button" data-cash="EXACT">รับพอดี</button>
+        <button type="button" data-cash="20">฿20</button>
+        <button type="button" data-cash="50">฿50</button>
+        <button type="button" data-cash="100">฿100</button>
+        <button type="button" data-cash="500">฿500</button>
+        <button type="button" data-cash="1000">฿1,000</button>
       </div>
 
-      <div class="pay-actions">
-        <button type="button" id="btn-pay-cash" class="pay-cash">💵 รับเงินสด &amp; เตะลิ้นชัก (F9)</button>
-        <button type="button" id="btn-pay-qr" class="pay-qr">📱 สแกน PromptPay QR (F10)</button>
+      <div class="pay-row">
+        <button type="button" id="btn-pay-cash" class="primary">💵 รับเงินสด (F9)</button>
+        <button type="button" id="btn-pay-qr" style="background:#0284c7; border-color:#0284c7; color:#fff;">📱 สแกน PromptPay (F10)</button>
       </div>
 
-      <div>
-        <small style="color:#94a3b8;">ตัวอย่างใบเสร็จความร้อน 32 คอลัมน์ล่าสุด (ESC/POS):</small>
-        <pre id="slip-preview" class="slip-box">ยังไม่มีรายการพิมพ์ใบเสร็จ</pre>
-      </div>
+      <details>
+        <summary style="cursor:pointer; font-size:0.84rem; color:#94a3b8;">🧾 ตัวอย่างสลิปความร้อน 32 คอลัมน์ &amp; ประวัติบิลล่าสุด</summary>
+        <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+          <pre id="slip-preview" class="slip-box">ยังไม่มีรายการพิมพ์ใบเสร็จล่าสุด</pre>
+          <div id="recent-list" style="display:flex; flex-direction:column; gap:5px;"></div>
+        </div>
+      </details>
     </section>
   </main>
 
+  <!-- Modal 1: Add/Edit Product + Photo + Cost + Reorder + CSV -->
+  <div id="prod-modal" class="modal-backdrop hidden">
+    <form id="prod-form" class="modal-card">
+      <h3 style="margin:0;">📦 เพิ่ม/แก้ไขสินค้า รูปภาพ ต้นทุน &amp; สต็อก</h3>
+      <small style="color:#94a3b8;">ยิงบาร์โค้ดเดิมเพื่อดึงข้อมูลขึ้นมาแก้ หรือตั้งรหัสเช่น QUICK-01 สำหรับของไม่มีบาร์โค้ด</small>
+      <div class="form-grid-2">
+        <div>
+          <label style="font-size:0.8rem;">รหัสบาร์โค้ด / รหัสด่วน:</label>
+          <input id="p-barcode" required placeholder="เช่น 8850999320007" />
+        </div>
+        <div>
+          <label style="font-size:0.8rem;">หมวดหมู่สินค้า:</label>
+          <select id="p-category">
+            <option value="เครื่องดื่ม">🥤 เครื่องดื่ม</option>
+            <option value="อาหารแห้ง">🍜 อาหารแห้ง</option>
+            <option value="นม/ของสด">🥛 นม/ของสด</option>
+            <option value="เครื่องปรุง">🧂 เครื่องปรุง</option>
+            <option value="ของใช้">🧼 ของใช้</option>
+            <option value="ขายด่วน">🧊 ขายด่วน (ไร้บาร์โค้ด)</option>
+            <option value="ทั่วไป">📦 ทั่วไป</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;">ชื่อสินค้า:</label>
+        <input id="p-name" required placeholder="เช่น น้ำดื่มคริสตัล 600ml" />
+      </div>
+      <div class="form-grid-2">
+        <div>
+          <label style="font-size:0.8rem;">ราคาขายหน้าร้าน (บาท):</label>
+          <input id="p-price" type="number" step="0.01" required placeholder="10.00" />
+        </div>
+        <div>
+          <label style="font-size:0.8rem;">ราคาทุนต่อชิ้น (บาท):</label>
+          <input id="p-cost" type="number" step="0.01" value="0.00" placeholder="6.50" />
+        </div>
+      </div>
+      <div id="p-margin-preview" class="badge" style="color:#86efac;">กำไรต่อชิ้น: ฿0.00 (0.0%)</div>
+      <div class="form-grid-2">
+        <div>
+          <label style="font-size:0.8rem;">จำนวนสต็อกคงเหลือ:</label>
+          <input id="p-stock" type="number" required value="24" />
+        </div>
+        <div>
+          <label style="font-size:0.8rem;">เตือนของใกล้หมดเมื่อเหลือ &lt;= (ชิ้น):</label>
+          <input id="p-reorder" type="number" required value="5" />
+        </div>
+      </div>
+      <div>
+        <label style="font-size:0.8rem;">รูปภาพสินค้า (ย่อขนาดเก็บใน SQLite อัตโนมัติ หรือเว้นว่างเพื่อใช้ไอคอนหมวดหมู่):</label>
+        <div style="display:flex; gap:8px; align-items:center; margin-top:4px;">
+          <input id="p-image-file" type="file" accept="image/*" style="flex:1;" />
+          <button type="button" id="btn-clear-img">ลบรูป</button>
+        </div>
+        <div id="p-img-preview" class="img-preview-box" style="margin-top:6px;">
+          <small style="color:#64748b;">ยังไม่ได้เลือกรูปถ่าย (ใช้ภาพเวกเตอร์ประจำหมวดหมู่)</small>
+        </div>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:4px;">
+        <button type="submit" class="primary" style="flex:1;">💾 บันทึกสินค้า</button>
+        <button type="button" id="btn-close-prod">ปิด</button>
+      </div>
+      <hr style="border-color:#334155; width:100%; margin:4px 0;" />
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <a href="/api/products/export.csv" class="btn-link" style="color:#38bdf8;">📤 ส่งออก CSV (รวมต้นทุน/หมวดหมู่)</a>
+        <label class="btn-link" style="color:#86efac; cursor:pointer;">📥 นำเข้าไฟล์ CSV<input id="csv-file-input" type="file" accept=".csv" style="display:none;" /></label>
+      </div>
+    </form>
+  </div>
+
+  <!-- Modal 2: PromptPay QR Checkout -->
   <div id="qr-modal" class="modal-backdrop hidden">
     <div class="modal-card" style="text-align:center;">
-      <h3>📱 สแกนจ่าย PromptPay QR (ออฟไลน์ 100%)</h3>
-      <p>ยอดชำระ <strong id="qr-amount-label" style="color:#38bdf8; font-size:1.3rem;">0.00</strong> บาท</p>
-      <div id="qr-svg-box" class="qr-wrap"></div>
-      <small style="color:#94a3b8;">ภาพ QR ถูกส่งขึ้นหน้าจอลูกค้าใบที่ 2 อัตโนมัติแล้ว</small>
-      <div style="display:flex; gap:8px; margin-top:6px;">
-        <button type="button" id="btn-confirm-qr" class="pay-cash" style="flex:1;">✅ รับเงินโอนเรียบร้อย (ออกบิล)</button>
+      <h3 style="margin:0;">📱 สแกนจ่ายด้วย PromptPay QR (ออฟไลน์ 100%)</h3>
+      <div id="qr-amount-label" style="font-size:1.5rem; font-weight:800; color:#38bdf8;">฿0.00</div>
+      <div id="qr-svg-box" style="background:#fff; padding:12px; border-radius:12px; width:240px; margin:0 auto;"></div>
+      <small id="qr-target-label" style="color:#94a3b8;"></small>
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <button type="button" id="btn-confirm-qr" class="primary" style="flex:1;">✅ ลูกค้าโอนแล้ว (ตัดสต็อก/พิมพ์สลิป)</button>
         <button type="button" id="btn-cancel-qr">ยกเลิก</button>
       </div>
     </div>
   </div>
 
-  <div id="prod-modal" class="modal-backdrop hidden">
-    <form id="prod-form" class="modal-card">
-      <h3>➕ เพิ่มสินค้าใหม่ / อัปเดตสต็อก</h3>
-      <input id="p-barcode" required placeholder="รหัสบาร์โค้ด (เช่น 8850999320007)" />
-      <input id="p-name" required placeholder="ชื่อสินค้า (เช่น น้ำดื่มคริสตัล 600ml)" />
-      <input id="p-price" type="number" step="0.25" min="0" required placeholder="ราคาขาย (บาท เช่น 10.00)" />
-      <input id="p-stock" type="number" step="1" min="0" required placeholder="จำนวนคงคลัง (ชิ้น)" />
-      <div style="display:flex; gap:8px;">
-        <button type="submit" class="primary" style="flex:1;">บันทึกสินค้า</button>
-        <button type="button" id="btn-close-prod">ปิด</button>
+  <!-- Modal 3: Held Bills Drawer -->
+  <div id="holds-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3 style="margin:0;">⏸️ รายการพักบิลชั่วคราว (Held Bills)</h3>
+      <small style="color:#94a3b8;">คลิก "เรียกคืนใส่ตะกร้า" เพื่อคิดเงินต่อได้ทันที</small>
+      <div id="holds-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+      <button type="button" id="btn-close-holds">ปิดหน้าต่าง</button>
+    </div>
+  </div>
+
+  <!-- Modal 4: Analytics & SVG Profit Chart -->
+  <div id="analytics-modal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:min(600px, 96vw);">
+      <h3 style="margin:0;">📊 วิเคราะห์ยอดขาย ต้นทุน กำไร &amp; ของใกล้หมดวันนี้</h3>
+      <div id="analytics-summary-cards" class="form-grid-2"></div>
+      <h4 style="margin:6px 0 2px; font-size:0.9rem;">กราฟเปรียบเทียบยอดขายและกำไรแยกตามหมวดหมู่ (SVG)</h4>
+      <div id="analytics-svg-chart" style="background:#0f172a; border:1px solid #334155; border-radius:10px; padding:10px;"></div>
+      <h4 style="margin:6px 0 2px; font-size:0.9rem;">⚠️ รายการของใกล้หมดที่ต้องสั่งซื้อเติม</h4>
+      <div id="analytics-lowstock-list" style="display:flex; flex-direction:column; gap:4px; font-size:0.84rem;"></div>
+      <button type="button" id="btn-close-analytics">ปิดหน้าต่าง</button>
+    </div>
+  </div>
+
+  <!-- Modal 5: Cash Shift Open/Close -->
+  <div id="shift-modal" class="modal-backdrop hidden">
+    <form id="shift-form" class="modal-card">
+      <h3 id="shift-modal-title" style="margin:0;">🔓 จัดการกะเงินสดลิ้นชัก</h3>
+      <div id="shift-open-fields">
+        <label style="font-size:0.82rem;">ชื่อแคชเชียร์:</label>
+        <input id="s-cashier" value="แคชเชียร์กะเช้า" />
+        <label style="font-size:0.82rem; margin-top:6px; display:block;">เงินทอนตั้งต้นในลิ้นชัก (บาท):</label>
+        <input id="s-opening" type="number" step="0.01" value="500.00" />
       </div>
-      <hr style="border-color:#334155; margin:6px 0;" />
-      <div style="display:flex; gap:8px; align-items:center; justify-content:space-between;">
-        <a href="/api/products/export.csv" class="badge" style="text-decoration:none; color:#38bdf8;">📤 ดาวน์โหลดรายการสินค้า (CSV)</a>
-        <label class="badge" style="cursor:pointer; color:#86efac;">📥 นำเข้าไฟล์ CSV<input id="csv-file-input" type="file" accept=".csv" style="display:none;" /></label>
+      <div id="shift-close-fields" class="hidden">
+        <label style="font-size:0.82rem;">นับเงินสดจริงในลิ้นชักตอนปิดกะ (บาท):</label>
+        <input id="s-actual" type="number" step="0.01" value="500.00" />
+      </div>
+      <div style="display:flex; gap:8px; margin-top:8px;">
+        <button type="submit" class="primary" style="flex:1;">ยืนยัน</button>
+        <button type="button" id="btn-close-shift">ปิด</button>
       </div>
     </form>
   </div>
 
-  <div id="shift-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <h3 id="shift-modal-title">🔑 จัดการกะเงินสดลิ้นชัก</h3>
-      <div id="shift-open-section" style="display:flex; flex-direction:column; gap:8px;">
-        <input id="s-cashier" placeholder="ชื่อผู้ขาย (เช่น กะเช้า)" value="แคชเชียร์หน้าร้าน" />
-        <input id="s-opening" type="number" step="0.25" min="0" placeholder="เงินทอนตั้งต้นในลิ้นชัก (บาท)" value="500.00" />
-        <button type="button" id="btn-do-open-shift" class="primary">เปิดกะขายของ</button>
-      </div>
-      <div id="shift-close-section" class="hidden" style="display:flex; flex-direction:column; gap:8px;">
-        <p id="shift-info-text" style="font-size:0.88rem; color:#cbd5e1;"></p>
-        <input id="s-actual" type="number" step="0.25" min="0" placeholder="นับเงินสดจริงในลิ้นชักได้กี่บาท?" />
-        <button type="button" id="btn-do-close-shift" class="danger">ปิดกะ &amp; คำนวณเงินขาด/เกิน</button>
-      </div>
-      <button type="button" id="btn-close-shift-modal">ปิดหน้าต่าง</button>
-    </div>
-  </div>
-
-  <div id="history-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
-      <h3>🧾 ประวัติบิลล่าสุด (Append-Only Audit)</h3>
-      <div id="history-list" class="receipt-history"></div>
-      <button type="button" id="btn-close-history">ปิดหน้าต่าง</button>
-    </div>
-  </div>
-
-
+  <!-- Modal 6: Store & PromptPay Settings -->
   <div id="settings-modal" class="modal-backdrop hidden">
     <form id="settings-form" class="modal-card">
-      <h3>⚙️ ตั้งค่าร้าน &amp; บัญชีรับเงิน PromptPay</h3>
-      <small style="color:#94a3b8;">บันทึกถาวรลงฐานข้อมูล SQLite เปลี่ยนปุ๊บ QR Code บิลถัดไปอัปเดตทันที</small>
-      <label style="font-size:0.85rem;">ชื่อร้านบนหัวใบเสร็จ:</label>
-      <input id="cfg-shop-name" required placeholder="เช่น ร้านชำบ้านสวน" />
-      <label style="font-size:0.85rem;">เบอร์พร้อมเพย์ 10 หลัก หรือ เลขบัตรประชาชน/นิติบุคคล 13 หลัก:</label>
-      <input id="cfg-promptpay" required placeholder="เช่น 0812345678" />
+      <h3 style="margin:0;">⚙️ ตั้งค่าร้าน &amp; บัญชีรับเงิน PromptPay</h3>
+      <label style="font-size:0.82rem;">ชื่อร้านบนหัวใบเสร็จ:</label>
+      <input id="cfg-shop-name" required />
+      <label style="font-size:0.82rem;">เบอร์พร้อมเพย์ 10 หลัก หรือ เลขบัตรประชาชน/นิติบุคคล 13 หลัก:</label>
+      <input id="cfg-promptpay" required />
       <div style="display:flex; gap:8px; margin-top:6px;">
         <button type="submit" class="primary" style="flex:1;">💾 บันทึกการตั้งค่า</button>
         <button type="button" id="btn-close-settings">ปิด</button>

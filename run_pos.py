@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI & Standalone Desktop Executable Launcher for Open-Source Thai Retail POS."""
+"""CLI & Standalone Desktop Executable Launcher for Open-Source Thai Retail POS (V1.1)."""
 
 import argparse
 import socket
@@ -14,14 +14,15 @@ from src.pos.money import baht_to_satang
 from src.pos.paths import get_app_data_dir, is_frozen_exe
 
 DEMO_ITEMS = [
-    ("8850999320007", "น้ำดื่มคริสตัล 600ml", "10.00", 48),
-    ("8851959132012", "โค้กกระป๋อง 325ml", "16.00", 36),
-    ("8850100011118", "มาม่าต้มยำกุ้ง", "7.00", 60),
-    ("8850124003850", "นมสดเมจิ 200ml", "12.50", 24),
-    ("8850006324103", "ไข่ไก่สดแพ็ก 10 ฟอง", "48.00", 15),
-    ("8850228000120", "น้ำปลาแท้ทิพรส 700ml", "32.00", 18),
-    ("8851123212014", "กาแฟเบอร์ดี้ โรบัสต้า", "17.00", 30),
-    ("8850029010106", "สบู่ลักส์ก้อนชมพู", "18.50", 20),
+    ("8850999320007", "น้ำดื่มคริสตัล 600ml", "10.00", 48, "เครื่องดื่ม", "6.50", 12),
+    ("8851959132012", "โค้กกระป๋อง 325ml", "16.00", 36, "เครื่องดื่ม", "11.50", 12),
+    ("8851123212014", "กาแฟเบอร์ดี้ โรบัสต้า", "17.00", 30, "เครื่องดื่ม", "12.25", 10),
+    ("8850100011118", "มาม่าต้มยำกุ้ง", "7.00", 60, "อาหารแห้ง", "5.25", 15),
+    ("8850124003850", "นมสดเมจิ 200ml", "12.50", 24, "นม/ของสด", "9.25", 8),
+    ("8850006324103", "ไข่ไก่สดแพ็ก 10 ฟอง", "48.00", 4, "นม/ของสด", "39.00", 5),
+    ("8850228000120", "น้ำปลาแท้ทิพรส 700ml", "32.00", 18, "เครื่องปรุง", "24.50", 6),
+    ("8850029010106", "สบู่ลักส์ก้อนชมพู", "18.50", 20, "ของใช้", "13.00", 6),
+    ("QUICK-ICE", "น้ำแข็งหลอด (ตักใส่ถุง)", "10.00", 50, "ขายด่วน", "4.00", 10),
 ]
 
 
@@ -63,10 +64,33 @@ def main() -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     ledger = PosLedger(db_path)
 
-    if (args.seed_demo or (is_frozen_exe() and first_time_db)) and len(ledger.list_products()) == 0:
-        for code, name, price, qty in DEMO_ITEMS:
-            ledger.upsert_product(code, name, baht_to_satang(price), qty)
+    existing = {p["barcode"]: p for p in ledger.list_products()}
+    if (args.seed_demo or (is_frozen_exe() and first_time_db)) and len(existing) == 0:
+        for code, name, price, qty, cat, cost, rop in DEMO_ITEMS:
+            ledger.upsert_product(
+                code,
+                name,
+                baht_to_satang(price),
+                qty,
+                category=cat,
+                cost_satang=baht_to_satang(cost),
+                reorder_point=rop,
+            )
         print(f"Initialized {len(DEMO_ITEMS)} starter products in {db_path}")
+    elif args.seed_demo:
+        # Backfill V1.1 category/cost metadata onto existing V1.0 starter items without resetting stock
+        for code, name, price, qty, cat, cost, rop in DEMO_ITEMS:
+            cur = existing.get(code)
+            if cur and cur.get("category") == "ทั่วไป" and int(cur.get("cost_satang", 0)) == 0:
+                ledger.upsert_product(
+                    code,
+                    cur["name"],
+                    cur["price_satang"],
+                    cur["stock_qty"],
+                    category=cat,
+                    cost_satang=baht_to_satang(cost),
+                    reorder_point=rop,
+                )
 
     printer_cfg = None
     if args.printer_lan:
@@ -84,9 +108,9 @@ def main() -> None:
         printer_target=printer_cfg,
     )
     print("=" * 56)
-    print(f"Thai Retail POS is ACTIVE at : {url}")
-    print(f"Customer 2nd Display URL     : {url}/customer.html")
-    print(f"Persistent Database File     : {db_path}")
+    print(f"Thai Retail POS v1.1.0 ACTIVE : {url}")
+    print(f"Customer 2nd Display URL      : {url}/customer.html")
+    print(f"Persistent Database File      : {db_path}")
     print("Keep this window open while selling. Press Ctrl+C to close.")
     print("=" * 56)
 
