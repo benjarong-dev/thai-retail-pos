@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
   <title>Thai Retail POS v1.0.0 — ระบบขายหน้าร้านอัจฉริยะ</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
@@ -16,6 +16,7 @@
       </div>
     </div>
     <div class="top-actions">
+      <button type="button" id="btn-fullscreen" title="เปิดโหมดเต็มจอสำหรับจอทัชสกรีน">⛶ เต็มจอสัมผัส</button>
       <a class="btn-link" href="/customer.html" target="_blank">🖥️ จอลูกค้า</a>
       <button type="button" id="btn-analytics">📊 กำไร &amp; กราฟ</button>
       <button type="button" id="btn-add-prod">➕ สินค้า / รูป / CSV</button>
@@ -102,7 +103,8 @@
       </div>
 
       <div style="display:flex; gap:8px; align-items:center;">
-        <input id="cash-input" type="number" step="0.01" placeholder="รับเงินสดมา (บาท)..." />
+        <input id="cash-input" type="text" inputmode="decimal" autocomplete="off" placeholder="💵 รับเงินสดมา (บาท)..." style="flex:1; min-height:44px; font-size:1.02rem; font-weight:700;" />
+        <button type="button" id="btn-toggle-numpad" title="ซ่อนหรือแสดงแป้นกดตัวเลขสัมผัส" style="min-height:44px; white-space:nowrap;">🔢 แป้นสัมผัส</button>
       </div>
       <div class="quick-cash">
         <button type="button" data-cash="EXACT">รับพอดี</button>
@@ -111,6 +113,29 @@
         <button type="button" data-cash="100">฿100</button>
         <button type="button" data-cash="500">฿500</button>
         <button type="button" data-cash="1000">฿1,000</button>
+      </div>
+      <div id="touch-numpad" class="numpad-wrap">
+        <div class="numpad-header">
+          <span id="numpad-target-badge">💵 โหมดแป้นสัมผัส: ช่องรับเงินสด</span>
+          <button type="button" id="btn-switch-numpad-target" style="padding:4px 9px; font-size:0.76rem;">สลับไปช่องบาร์โค้ด</button>
+        </div>
+        <div class="numpad-grid">
+          <button type="button" class="numpad-key" data-numkey="7">7</button>
+          <button type="button" class="numpad-key" data-numkey="8">8</button>
+          <button type="button" class="numpad-key" data-numkey="9">9</button>
+          <button type="button" class="numpad-key warn" data-numkey="BACKSPACE">⌫</button>
+          <button type="button" class="numpad-key" data-numkey="4">4</button>
+          <button type="button" class="numpad-key" data-numkey="5">5</button>
+          <button type="button" class="numpad-key" data-numkey="6">6</button>
+          <button type="button" class="numpad-key danger" data-numkey="CLEAR">C</button>
+          <button type="button" class="numpad-key" data-numkey="1">1</button>
+          <button type="button" class="numpad-key" data-numkey="2">2</button>
+          <button type="button" class="numpad-key" data-numkey="3">3</button>
+          <button type="button" class="numpad-key" data-numkey="00">00</button>
+          <button type="button" class="numpad-key" data-numkey="0">0</button>
+          <button type="button" class="numpad-key" data-numkey=".">.</button>
+          <button type="button" class="numpad-key span-2" id="btn-numpad-enter" data-numkey="ENTER">⏎ ยืนยันตัวเลข</button>
+        </div>
       </div>
 
       <div class="pay-row">

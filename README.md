@@ -2,12 +2,13 @@
 
 [![Python POS Test Suite](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml/badge.svg)](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml)
 
-A full-featured, local-first **Point of Sale (POS)** system engineered for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, verified by **33 automated unit & integration tests**.
+A full-featured, local-first **Point of Sale (POS)** system engineered for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, verified by **36 automated unit & integration tests**.
 
 ![Cashier Terminal UI](./assets/cashier-terminal.png)
 
 ## Core Capabilities (v1.0.0)
 
+- **Touchscreen Kiosk & On-Screen Numpad:** Built-in 48px touch numeric keypad for keyboardless cash/barcode entry, enlarged 40–54px touch controls, anti-double-tap zoom protection, and 1-tap Fullscreen Kiosk mode (supports LAN tablets via `--host 0.0.0.0`).
 - **Exact Integer-Satang Accounting & Gross Profit Analytics:** Computes all sales, unit costs, and gross margins in integer satang (`1950` = `19.50 THB`) with offline SVG category revenue/profit charts.
 - **Real Barcode-Mapped Product Photos & Categories:** Supports crisp 400×400 product photos stored in `data/images/<barcode>.jpg` (with HTTP `ETag` caching), live webcam capture, bulk `.zip` photo import, and instant category/low-stock filtering.
 - **ACID Inventory, Hold Bills & Void Audit:** Atomic stock deduction per checkout, park/recall carts (`F6` Hold Bill), reorder-point low-stock alerts, and append-only `VOID_REVERSAL` records.

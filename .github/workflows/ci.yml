@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test:
-    name: Unit & API Integration Tests (33 Cases)
+    name: Unit & API Integration Tests (36 Cases)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

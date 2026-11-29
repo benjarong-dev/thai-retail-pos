@@ -269,3 +269,89 @@ pre.slip-box {
   border-radius: 8px;
   background: #000;
 }
+
+/* --- Touchscreen POS Kiosk Mode --- */
+button, .btn-link, .prod-card, .cat-pill, input, select {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+button, .btn-link, .prod-card, .cat-pill, .numpad-key {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cat-pill {
+  min-height: 40px;
+  padding: 7px 14px;
+  font-size: 0.86rem;
+}
+.quick-cash button {
+  min-height: 44px;
+  padding: 8px 13px;
+  font-size: 0.92rem;
+  flex: 1 1 auto;
+}
+.pay-row button {
+  min-height: 54px;
+  font-size: 1rem;
+}
+.hold-row button {
+  min-height: 44px;
+}
+.touch-qty-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.touch-qty-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  font-size: 1.08rem;
+  font-weight: 800;
+  border-radius: 10px;
+  display: inline-grid;
+  place-items: center;
+}
+.numpad-wrap {
+  background: #0f172a;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.numpad-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #bae6fd;
+}
+.numpad-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+.numpad-key {
+  min-height: 48px;
+  font-size: 1.15rem;
+  font-weight: 800;
+  border-radius: 10px;
+  background: #1e293b;
+  border: 1px solid #475569;
+  color: #f8fafc;
+}
+.numpad-key:active {
+  background: var(--blue);
+  color: #082f49;
+  transform: scale(0.96);
+}
+.numpad-key.span-2 {
+  grid-column: span 2;
+  background: rgba(16, 185, 129, 0.2);
+  border-color: var(--accent);
+  color: #a7f3d0;
+  font-size: 0.95rem;
+}
