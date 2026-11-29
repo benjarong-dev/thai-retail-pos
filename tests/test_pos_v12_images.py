@@ -161,7 +161,7 @@ class TestPosV12RealProductPhotos(unittest.TestCase):
             self.assertIn("images/885777.png", names)
             self.assertIn("manifest.json", names)
             manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-            self.assertEqual(manifest["version"], "1.2.0")
+            self.assertEqual(manifest["version"], "1.0.0")
             self.assertEqual(manifest["product_images_count"], 1)
 
     def test_legacy_v11_inline_base64_auto_migrates_to_disk_image_file(self) -> None:

@@ -1,4 +1,4 @@
-"""Zero-dependency real product photo storage, ZIP bulk importer & full store backup (V1.2)."""
+"""Zero-dependency real product photo storage, ZIP bulk importer & full store backup (v1.0.0)."""
 
 import base64
 import binascii
@@ -162,7 +162,7 @@ def build_full_backup_zip(sqlite_bytes: bytes, images_dir: Path | None) -> bytes
                     photo_count += 1
         manifest = {
             "app": "Thai Retail POS",
-            "version": "1.2.0",
+            "version": "1.0.0",
             "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sqlite_bytes": len(sqlite_bytes),
             "product_images_count": photo_count,

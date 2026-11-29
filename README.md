@@ -1,40 +1,35 @@
-# Thai Retail POS — Zero-Dependency Open-Source Point of Sale (Python + SQLite)
+# Thai Retail POS (v1.0.0) — Zero-Dependency Open-Source Point of Sale
 
 [![Python POS Test Suite](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml/badge.svg)](https://github.com/benjarong-dev/thai-retail-pos/actions/workflows/ci.yml)
 
-A lightweight, local-first **Point of Sale (POS)** system engineered specifically for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, runs smoothly even on legacy 2-4 GB RAM hardware.
+A full-featured, local-first **Point of Sale (POS)** system engineered for Thai neighborhood retail stores. Built purely with the **Python 3 standard library**, **SQLite (WAL ACID transactions)**, and **Vanilla ES Modules** — zero external runtime dependencies, verified by **33 automated unit & integration tests**.
 
 ![Cashier Terminal UI](./assets/cashier-terminal.png)
 
-## Engineering Highlights
+## Core Capabilities (v1.0.0)
 
-- **Exact Integer-Satang Accounting:** Eliminates binary floating-point rounding bugs by storing and computing all monetary values in integer satang (`1950` = `19.50 THB`).
-- **ACID Inventory & Append-Only Void Audit:** Atomic stock deduction per checkout with automatic rollback on partial stock failure, plus immutable reversal records (`VOID_REVERSAL`) instead of destructive row deletion.
-- **Cashier Shift Reconciliation:** Tracks opening drawer float against paid cash sales (excluding QR transfers and voided bills) to compute exact drawer variance at shift close.
-- **Native ESC/POS Thermal Printing & RJ11 Drawer Kick:** Generates raw `CP874` Thai thermal byte streams with non-spacing vowel width compensation, partial paper cut, and Pin-2 solenoid pulse (`1B 70 00 19 FA`) over LAN (`:9100`) or Linux USB (`/dev/usb/lp0`).
-- **100% Offline EMVCo PromptPay QR & Dual-Screen Sync:** Computes `CRC-16/CCITT-FALSE` payloads and renders ISO/IEC 18004 Reed-Solomon QR SVGs locally, synced live to a secondary customer display via `BroadcastChannel`.
+- **Exact Integer-Satang Accounting & Gross Profit Analytics:** Computes all sales, unit costs, and gross margins in integer satang (`1950` = `19.50 THB`) with offline SVG category revenue/profit charts.
+- **Real Barcode-Mapped Product Photos & Categories:** Supports crisp 400×400 product photos stored in `data/images/<barcode>.jpg` (with HTTP `ETag` caching), live webcam capture, bulk `.zip` photo import, and instant category/low-stock filtering.
+- **ACID Inventory, Hold Bills & Void Audit:** Atomic stock deduction per checkout, park/recall carts (`F6` Hold Bill), reorder-point low-stock alerts, and append-only `VOID_REVERSAL` records.
+- **Cashier Shift Reconciliation & 1-Click Full ZIP Backup:** Tracks drawer float variance at shift close and bundles a hot SQLite online backup together with all product photos into a single `.zip` archive.
+- **Native ESC/POS Thermal Printing & 100% Offline PromptPay QR:** Generates raw `CP874` Thai 32-column thermal byte streams with RJ11 cash-drawer kick pulses, plus local `CRC-16/CCITT-FALSE` ISO/IEC 18004 QR rendering synced to a 2nd customer screen.
 
 ![Offline PromptPay QR](./assets/promptpay-qr-modal.png)
 
-
 ## Standalone Desktop Download (No Python Required)
 
-Pre-built single-file executables for **Windows 10/11 (`.exe`)** and **Linux (`x86_64`)** are automatically compiled and published via GitHub Actions:
+Pre-built single-file executables (`v1.0.0`) for **Windows 10/11 (`.exe`)** and **Linux (`x86_64`)** are compiled automatically via GitHub Actions:
 
-1. Download **`ThaiRetailPOS-Windows-x64.exe`** from the [**Latest GitHub Release**](https://github.com/benjarong-dev/thai-retail-pos/releases/latest).
-2. Place the `.exe` in any folder (e.g. `D:\ThaiRetailPOS\`) and double-click it.
-3. Your browser opens the Cashier Terminal automatically, and all store inventory/receipts are saved permanently inside `data/pos_store.sqlite3` next to the executable.
+1. Download **`ThaiRetailPOS-Windows-x64.exe`** from the [**v1.0.0 GitHub Release**](https://github.com/benjarong-dev/thai-retail-pos/releases/tag/v1.0.0).
+2. Place the `.exe` in a dedicated folder (e.g. `D:\ThaiRetailPOS\`) and double-click to launch.
+3. All store inventory, receipts, settings, and product photos are saved permanently inside `data/` next to the executable.
 
-## Quick Start
+## Quick Start (From Source)
 
 ```bash
 python3 -m unittest discover -s tests -v
-python3 run_pos.py --port 8090 --seed-demo
+python3 run_pos.py --port 8090 --seed-demo --open-browser
 ```
-
-- **Cashier Terminal:** `http://127.0.0.1:8090`
-- **Customer 2nd Display:** `http://127.0.0.1:8090/customer.html`
-- **Direct Thermal Printer Binding (Optional):** add `--printer-lan 192.168.1.200:9100` or `--printer-device /dev/usb/lp0`
 
 ## Compliance Note
 

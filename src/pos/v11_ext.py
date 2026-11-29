@@ -1,4 +1,4 @@
-"""V1.1 & V1.2 Retail Extensions: Real Barcode Photo Files, Categories, Margin, Hold Bills & ZIP Backup."""
+"""Retail Extensions (v1.0.0): Real Barcode Photo Files, Categories, Margin, Hold Bills & ZIP Backup."""
 
 import csv
 import io

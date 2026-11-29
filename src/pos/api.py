@@ -1,4 +1,4 @@
-"""Zero-dependency local HTTP REST API, cached photo server & static UI for Thai Retail POS (V1.2)."""
+"""Zero-dependency local HTTP REST API, cached photo server & static UI for Thai Retail POS (v1.0.0)."""
 
 import base64
 import json
@@ -93,7 +93,7 @@ def create_pos_http_server(
                         HTTPStatus.OK,
                         {
                             "ok": True,
-                            "version": "1.2.0",
+                            "version": "1.0.0",
                             "shop_name": cfg["shop_name"],
                             "promptpay_id": cfg["promptpay_id"],
                             "images_dir": str(ledger.images_dir),
