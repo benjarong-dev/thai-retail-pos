@@ -5,3 +5,6 @@ data/
 *.sqlite3-wal
 *.sqlite3-shm
 *.bin
+build/
+dist/
+*.spec

@@ -1,0 +1,73 @@
+name: Build Windows EXE & Linux Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Standalone (${{ matrix.target_label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: windows-latest
+            target_label: Windows-x64-EXE
+            built_path: dist/ThaiRetailPOS.exe
+            asset_name: ThaiRetailPOS-Windows-x64.exe
+          - os: ubuntu-latest
+            target_label: Linux-x64-Binary
+            built_path: dist/ThaiRetailPOS-Linux-x64
+            asset_name: ThaiRetailPOS-Linux-x64
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run full unit test suite before packaging
+        run: python -m unittest discover -s tests -v
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Compile standalone single-file executable
+        run: python packaging/build_binary.py
+
+      - name: Stage release binary
+        run: python -c "import shutil; shutil.copy2('${{ matrix.built_path }}', '${{ matrix.asset_name }}')"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: ${{ matrix.asset_name }}
+
+  publish_release:
+    name: Publish GitHub Release Assets
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download compiled Windows & Linux executables
+        uses: actions/download-artifact@v4
+        with:
+          path: release_files
+          merge-multiple: true
+
+      - name: Create GitHub Release with downloadable .exe
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_files/*
+          generate_release_notes: true

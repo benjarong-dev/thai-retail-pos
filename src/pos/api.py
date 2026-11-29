@@ -5,6 +5,8 @@ import mimetypes
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from src.pos.paths import get_bundle_dir
 from urllib.parse import parse_qs, urlparse
 
 from src.pos.escpos import (
@@ -29,7 +31,7 @@ def create_pos_http_server(
     printer_target: dict | None = None,
 ) -> ThreadingHTTPServer:
     if web_dir is None:
-        web_dir = Path(__file__).resolve().parents[2] / "web"
+        web_dir = get_bundle_dir() / "web"
 
     # Seed initial defaults into SQLite store_settings if not yet saved
     current_cfg = ledger.get_settings()

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""CLI Launcher for Open-Source Thai Retail POS."""
+"""CLI & Standalone Desktop Executable Launcher for Open-Source Thai Retail POS."""
 
 import argparse
+import socket
+import threading
+import webbrowser
 from pathlib import Path
 
 from src.pos.api import create_pos_http_server
 from src.pos.ledger import PosLedger
 from src.pos.money import baht_to_satang
+from src.pos.paths import get_app_data_dir, is_frozen_exe
 
 DEMO_ITEMS = [
     ("8850999320007", "น้ำดื่มคริสตัล 600ml", "10.00", 48),
@@ -20,26 +24,45 @@ DEMO_ITEMS = [
 ]
 
 
+def _is_port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        return s.connect_ex((host, port)) == 0
+
+
 def main() -> None:
+    default_db = str(get_app_data_dir() / "pos_store.sqlite3")
     parser = argparse.ArgumentParser(description="Thai Retail POS Local Server")
-    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: 127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8090, help="HTTP port (default: 8090)")
-    parser.add_argument("--db", default="data/pos_store.sqlite3", help="SQLite database file path")
-    parser.add_argument("--shop-name", default="ร้านชำชุมชน (Open-Source POS)", help="Store header on receipts")
-    parser.add_argument("--promptpay", default="0812345678", help="10-digit mobile or 13-digit Tax ID")
-    parser.add_argument("--printer-lan", default="", help="Optional thermal printer IP:PORT (e.g. 192.168.1.200:9100)")
-    parser.add_argument("--printer-device", default="", help="Optional USB device path (e.g. /dev/usb/lp0)")
-    parser.add_argument("--seed-demo", action="store_true", help="Seed 8 sample Thai retail products if empty")
+    parser.add_argument("--host", default="127.0.0.1", help="Bind address")
+    parser.add_argument("--port", type=int, default=8090, help="HTTP port")
+    parser.add_argument("--db", default=default_db, help="SQLite database file path")
+    parser.add_argument("--shop-name", default="ร้านชำชุมชน (Open-Source POS)", help="Default store title")
+    parser.add_argument("--promptpay", default="0812345678", help="Default PromptPay ID")
+    parser.add_argument("--printer-lan", default="", help="Optional thermal printer IP:PORT")
+    parser.add_argument("--printer-device", default="", help="Optional USB device path")
+    parser.add_argument("--seed-demo", action="store_true", help="Seed sample products if empty")
+    parser.add_argument("--open-browser", action="store_true", help="Open cashier UI in default browser")
+    parser.add_argument("--no-browser", action="store_true", help="Suppress auto browser launch in .exe mode")
     args = parser.parse_args()
 
+    url = f"http://{args.host}:{args.port}"
+    should_open = (args.open_browser or is_frozen_exe()) and not args.no_browser
+
+    if _is_port_in_use(args.host, args.port):
+        print(f"POS server is already running at {url} — opening browser...")
+        if should_open:
+            webbrowser.open(url)
+        return
+
     db_path = Path(args.db)
+    first_time_db = not db_path.exists()
     db_path.parent.mkdir(parents=True, exist_ok=True)
     ledger = PosLedger(db_path)
 
-    if args.seed_demo and len(ledger.list_products()) == 0:
+    if (args.seed_demo or (is_frozen_exe() and first_time_db)) and len(ledger.list_products()) == 0:
         for code, name, price, qty in DEMO_ITEMS:
             ledger.upsert_product(code, name, baht_to_satang(price), qty)
-        print(f"Seeded {len(DEMO_ITEMS)} sample products into {db_path}")
+        print(f"Initialized {len(DEMO_ITEMS)} starter products in {db_path}")
 
     printer_cfg = None
     if args.printer_lan:
@@ -56,12 +79,21 @@ def main() -> None:
         promptpay_id=args.promptpay,
         printer_target=printer_cfg,
     )
-    print(f"Thai Retail POS running at http://{args.host}:{args.port}")
-    print(f"Customer 2nd Screen URL : http://{args.host}:{args.port}/customer.html")
+    print("=" * 56)
+    print(f"Thai Retail POS is ACTIVE at : {url}")
+    print(f"Customer 2nd Display URL     : {url}/customer.html")
+    print(f"Persistent Database File     : {db_path}")
+    print("Keep this window open while selling. Press Ctrl+C to close.")
+    print("=" * 56)
+
+    if should_open:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nShutting down POS server cleanly...")
+        print("
+Shutting down POS server cleanly...")
     finally:
         server.server_close()
         ledger.close()

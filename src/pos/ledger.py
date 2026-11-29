@@ -5,6 +5,8 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.pos.paths import get_bundle_dir
+
 
 class PosLedger:
     def __init__(self, db_path: str | Path, schema_path: str | Path | None = None) -> None:
@@ -15,7 +17,7 @@ class PosLedger:
             self.conn.execute("PRAGMA foreign_keys = ON;")
             self.conn.execute("PRAGMA journal_mode = WAL;")
             if schema_path is None:
-                schema_path = Path(__file__).resolve().parents[2] / "sql" / "schema.sql"
+                schema_path = get_bundle_dir() / "sql" / "schema.sql"
             self.conn.executescript(Path(schema_path).read_text(encoding="utf-8"))
 
     def close(self) -> None:

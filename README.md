@@ -16,6 +16,15 @@ A lightweight, local-first **Point of Sale (POS)** system engineered specificall
 
 ![Offline PromptPay QR](./assets/promptpay-qr-modal.png)
 
+
+## Standalone Desktop Download (No Python Required)
+
+Pre-built single-file executables for **Windows 10/11 (`.exe`)** and **Linux (`x86_64`)** are automatically compiled and published via GitHub Actions:
+
+1. Download **`ThaiRetailPOS-Windows-x64.exe`** from the [**Latest GitHub Release**](https://github.com/benjarong-dev/thai-retail-pos/releases/latest).
+2. Place the `.exe` in any folder (e.g. `D:\ThaiRetailPOS\`) and double-click it.
+3. Your browser opens the Cashier Terminal automatically, and all store inventory/receipts are saved permanently inside `data/pos_store.sqlite3` next to the executable.
+
 ## Quick Start
 
 ```bash
