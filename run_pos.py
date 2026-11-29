@@ -34,6 +34,7 @@ def _is_port_in_use(host: str, port: int) -> bool:
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     default_db = str(get_app_data_dir() / "pos_store.sqlite3")
     parser = argparse.ArgumentParser(description="Thai Retail POS Local Server")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address")
@@ -95,8 +96,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("
-Shutting down POS server cleanly...")
+        print("Shutting down POS server cleanly...")
     finally:
         server.server_close()
         ledger.close()

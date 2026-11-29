@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,16 @@ class TestStandaloneExePackaging(unittest.TestCase):
         self.assertTrue((get_bundle_dir() / "sql" / "schema.sql").is_file())
         self.assertTrue((get_bundle_dir() / "web" / "index.html").is_file())
         self.assertEqual(get_app_data_dir(), Path.cwd().resolve() / "data")
+
+    def test_run_pos_launcher_syntax_and_cli_help(self) -> None:
+        launcher = Path(__file__).resolve().parents[1] / "run_pos.py"
+        proc = subprocess.run(
+            [sys.executable, str(launcher), "--help"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertIn("Thai Retail POS", proc.stdout)
 
     def test_frozen_exe_mode_separates_temp_bundle_from_persistent_data_dir(self) -> None:
         real_bundle = Path(__file__).resolve().parents[1]

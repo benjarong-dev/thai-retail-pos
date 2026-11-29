@@ -45,7 +45,7 @@ jobs:
         run: python packaging/build_binary.py
 
       - name: Smoke-test compiled executable CLI
-        run: python -c "import subprocess; subprocess.run(['./${{ matrix.built_path }}', '--help'], check=True)"
+        run: python -c "import subprocess; subprocess.run([str(__import__("pathlib").Path("${{ matrix.built_path }}").resolve()), "--help"], check=True)"
 
       - name: Stage release binary
         run: python -c "import shutil; shutil.copy2('${{ matrix.built_path }}', '${{ matrix.asset_name }}')"
