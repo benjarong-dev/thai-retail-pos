@@ -19,7 +19,7 @@ from src.pos.promptpay import build_promptpay_payload, crc16_ccitt
 
 class TestThaiRetailPosStep1(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.db_file = Path(self.tmp.name) / "store.sqlite3"
         self.ledger = PosLedger(self.db_file)
         self.ledger.upsert_product("8850999320007", "น้ำดื่มคริสตัล 600ml", baht_to_satang("10.00"), 24)

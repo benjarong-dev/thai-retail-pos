@@ -12,7 +12,7 @@ from src.pos.ledger import PosLedger
 
 class TestPosHttpApiStep2(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.spool_path = Path(self.tmp.name) / "thermal_spool.bin"
         self.ledger = PosLedger(Path(self.tmp.name) / "api_store.sqlite3")
         self.server = create_pos_http_server(

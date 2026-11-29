@@ -3,6 +3,7 @@
 
 import argparse
 import socket
+import sys
 import threading
 import webbrowser
 from pathlib import Path
@@ -31,6 +32,8 @@ def _is_port_in_use(host: str, port: int) -> bool:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     default_db = str(get_app_data_dir() / "pos_store.sqlite3")
     parser = argparse.ArgumentParser(description="Thai Retail POS Local Server")
     parser.add_argument("--host", default="127.0.0.1", help="Bind address")

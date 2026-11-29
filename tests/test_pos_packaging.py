@@ -12,12 +12,13 @@ class TestStandaloneExePackaging(unittest.TestCase):
     def test_source_mode_paths_resolve_cleanly(self) -> None:
         self.assertTrue((get_bundle_dir() / "sql" / "schema.sql").is_file())
         self.assertTrue((get_bundle_dir() / "web" / "index.html").is_file())
-        self.assertEqual(get_app_data_dir(), Path.cwd() / "data")
+        self.assertEqual(get_app_data_dir(), Path.cwd().resolve() / "data")
 
     def test_frozen_exe_mode_separates_temp_bundle_from_persistent_data_dir(self) -> None:
         real_bundle = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as tmp:
-            fake_exe = Path(tmp) / "POSFolder" / "ThaiRetailPOS.exe"
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            resolved_tmp = Path(tmp).resolve()
+            fake_exe = resolved_tmp / "POSFolder" / "ThaiRetailPOS.exe"
             fake_exe.parent.mkdir(parents=True, exist_ok=True)
             with (
                 patch.object(sys, "frozen", True, create=True),

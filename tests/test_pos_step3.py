@@ -14,7 +14,7 @@ from src.pos.qr_svg import build_qr_matrix, compute_format_bits, render_qr_svg
 
 class TestPosFrontendAndQrStep3(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.ledger = PosLedger(Path(self.tmp.name) / "ui_test.sqlite3")
         self.server = create_pos_http_server("127.0.0.1", 0, self.ledger, promptpay_id="0812345678")
         self.port = self.server.server_address[1]

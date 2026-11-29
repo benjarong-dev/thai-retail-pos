@@ -16,6 +16,7 @@ def build() -> None:
             "--onefile",
             "--clean",
             "--noconfirm",
+            "--paths=.",
             f"--add-data=sql{sep}sql",
             f"--add-data=web{sep}web",
         ]
