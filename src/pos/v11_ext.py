@@ -1,4 +1,4 @@
-"""V1.1 Retail Extensions: Categories, Product Images, Cost/Margin, Low-Stock, Hold Bills & Hot Backup."""
+"""V1.1 & V1.2 Retail Extensions: Real Barcode Photo Files, Categories, Margin, Hold Bills & ZIP Backup."""
 
 import csv
 import io
@@ -7,7 +7,15 @@ import sqlite3
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
+from src.pos.media import (
+    build_full_backup_zip,
+    delete_product_image,
+    import_images_zip,
+    resolve_product_image,
+    save_product_image_data_uri,
+)
 from src.pos.money import baht_to_satang, format_baht
 
 V11_EXTRA_SCHEMA = """
@@ -48,15 +56,45 @@ def _ensure_v11_schema(conn: sqlite3.Connection) -> None:
         conn.executescript(V11_EXTRA_SCHEMA)
 
 
-def _enrich_product_row(row: sqlite3.Row) -> dict:
+def _migrate_legacy_base64_images(conn: sqlite3.Connection, images_dir: Path | None) -> None:
+    if images_dir is None:
+        return
+    rows = conn.execute(
+        "SELECT id, barcode, image_data FROM products WHERE image_data LIKE 'data:image/%'"
+    ).fetchall()
+    if not rows:
+        return
+    with conn:
+        for r in rows:
+            try:
+                save_product_image_data_uri(images_dir, r["barcode"], r["image_data"])
+                conn.execute("UPDATE products SET image_data = '' WHERE id = ?", (r["id"],))
+            except ValueError:
+                continue
+
+
+def _enrich_product_row(row: sqlite3.Row, images_dir: Path | None) -> dict:
     d = dict(row)
     price = int(d.get("price_satang", 0))
     cost = int(d.get("cost_satang", 0))
     stock = int(d.get("stock_qty", 0))
     rop = int(d.get("reorder_point", 5))
+    barcode = str(d.get("barcode", ""))
+
     d["unit_profit_satang"] = price - cost
     d["margin_pct"] = round(((price - cost) / price) * 100.0, 1) if price > 0 else 0.0
     d["is_low_stock"] = stock <= rop
+
+    resolved = resolve_product_image(images_dir, barcode)
+    if resolved is not None:
+        _path, _mime, mtime_ns = resolved
+        d["has_image"] = True
+        d["image_url"] = f"/api/images/{quote(barcode, safe='')}?v={mtime_ns // 1_000_000}"
+    else:
+        d["has_image"] = False
+        d["image_url"] = ""
+    # Keep JSON catalog lightweight even with thousands of real photos
+    d["image_data"] = ""
     return d
 
 
@@ -70,10 +108,18 @@ def install_v11_extensions(cls: type) -> None:
     orig_void = cls.void_receipt
     orig_summary = cls.daily_summary
 
-    def new_init(self, *args, **kwargs) -> None:
-        orig_init(self, *args, **kwargs)
+    def new_init(self, db_path: str | Path = ":memory:", *args, **kwargs) -> None:
+        orig_init(self, db_path, *args, **kwargs)
+        if str(db_path) == ":memory:":
+            self._mem_img_tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+            self.images_dir = Path(self._mem_img_tmp.name) / "images"
+        else:
+            self._mem_img_tmp = None
+            self.images_dir = Path(db_path).resolve().parent / "images"
+        self.images_dir.mkdir(parents=True, exist_ok=True)
         with self._lock:
             _ensure_v11_schema(self.conn)
+            _migrate_legacy_base64_images(self.conn, self.images_dir)
 
     def new_upsert_product(
         self,
@@ -85,8 +131,16 @@ def install_v11_extensions(cls: type) -> None:
         cost_satang: int | None = None,
         reorder_point: int | None = None,
         image_data: str | None = None,
+        clear_image: bool = False,
     ) -> int:
-        pid = orig_upsert(self, barcode, name, price_satang, stock_qty)
+        clean_code = str(barcode).strip()
+        # Validate & store real image file first so invalid files fail atomically before DB mutation
+        if clear_image:
+            delete_product_image(self.images_dir, clean_code)
+        elif image_data is not None and str(image_data).strip() != "":
+            save_product_image_data_uri(self.images_dir, clean_code, str(image_data).strip())
+
+        pid = orig_upsert(self, clean_code, name, price_satang, stock_qty)
         updates = []
         params = []
         if category is not None and str(category).strip():
@@ -102,14 +156,8 @@ def install_v11_extensions(cls: type) -> None:
                 raise ValueError("reorder_point must be non-negative")
             updates.append("reorder_point = ?")
             params.append(int(reorder_point))
-        if image_data is not None:
-            img_str = str(image_data).strip()
-            if len(img_str) > 250_000:
-                raise ValueError("Product image exceeds 250KB limit")
-            updates.append("image_data = ?")
-            params.append(img_str)
         if updates:
-            params.append(str(barcode).strip())
+            params.append(clean_code)
             with self._lock, self.conn:
                 self.conn.execute(
                     f"UPDATE products SET {', '.join(updates)} WHERE barcode = ?",
@@ -128,7 +176,7 @@ def install_v11_extensions(cls: type) -> None:
                 """,
                 (str(barcode).strip(),),
             ).fetchone()
-        return _enrich_product_row(row) if row else None
+        return _enrich_product_row(row, self.images_dir) if row else None
 
     def new_list_products(
         self,
@@ -154,7 +202,7 @@ def install_v11_extensions(cls: type) -> None:
                 """,
                 tuple(params),
             ).fetchall()
-        return [_enrich_product_row(r) for r in rows]
+        return [_enrich_product_row(r, self.images_dir) for r in rows]
 
     def list_low_stock_products(self) -> list[dict]:
         return new_list_products(self, low_stock_only=True)
@@ -264,18 +312,16 @@ def install_v11_extensions(cls: type) -> None:
             rows = self.conn.execute(
                 "SELECT id, note, items_json, total_satang, created_at FROM held_bills ORDER BY id DESC"
             ).fetchall()
-        out = []
-        for r in rows:
-            out.append(
-                {
-                    "id": int(r["id"]),
-                    "note": r["note"],
-                    "items": json.loads(r["items_json"]),
-                    "total_satang": int(r["total_satang"]),
-                    "created_at": r["created_at"],
-                }
-            )
-        return out
+        return [
+            {
+                "id": int(r["id"]),
+                "note": r["note"],
+                "items": json.loads(r["items_json"]),
+                "total_satang": int(r["total_satang"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
 
     def pop_held_bill(self, hold_id: int) -> dict:
         with self._lock, self.conn:
@@ -336,19 +382,16 @@ def install_v11_extensions(cls: type) -> None:
         profit = rev - cost
         margin_pct = round((profit / rev) * 100.0, 1) if rev > 0 else 0.0
 
-        breakdown = []
-        for r in cat_rows:
-            c_rev = int(r["revenue_satang"])
-            c_cost = int(r["cost_satang"])
-            breakdown.append(
-                {
-                    "category": r["category"],
-                    "units_sold": int(r["units_sold"]),
-                    "revenue_satang": c_rev,
-                    "cost_satang": c_cost,
-                    "profit_satang": c_rev - c_cost,
-                }
-            )
+        breakdown = [
+            {
+                "category": r["category"],
+                "units_sold": int(r["units_sold"]),
+                "revenue_satang": int(r["revenue_satang"]),
+                "cost_satang": int(r["cost_satang"]),
+                "profit_satang": int(r["revenue_satang"]) - int(r["cost_satang"]),
+            }
+            for r in cat_rows
+        ]
         return {
             "revenue_satang": rev,
             "cost_satang": cost,
@@ -429,6 +472,13 @@ def install_v11_extensions(cls: type) -> None:
                     dst_conn.close()
             return dst_path.read_bytes()
 
+    def create_full_backup_zip_bytes(self) -> bytes:
+        sqlite_bytes = create_hot_backup_bytes(self)
+        return build_full_backup_zip(sqlite_bytes, self.images_dir)
+
+    def import_product_images_zip(self, zip_bytes: bytes) -> dict:
+        return import_images_zip(self.images_dir, zip_bytes)
+
     cls.__init__ = new_init
     cls.upsert_product = new_upsert_product
     cls.get_product_by_barcode = new_get_product_by_barcode
@@ -445,4 +495,6 @@ def install_v11_extensions(cls: type) -> None:
     cls.import_products_csv = new_import_products_csv
     cls.export_products_csv = new_export_products_csv
     cls.create_hot_backup_bytes = create_hot_backup_bytes
+    cls.create_full_backup_zip_bytes = create_full_backup_zip_bytes
+    cls.import_product_images_zip = import_product_images_zip
     cls._v11_installed = True

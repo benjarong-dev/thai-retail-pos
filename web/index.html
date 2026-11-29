@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Thai Retail POS v1.1 — ระบบขายหน้าร้านอัจฉริยะ</title>
+  <title>Thai Retail POS v1.2 — ระบบขายหน้าร้านอัจฉริยะ</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -20,7 +20,7 @@
       <button type="button" id="btn-analytics">📊 กำไร &amp; กราฟ</button>
       <button type="button" id="btn-add-prod">➕ สินค้า / รูป / CSV</button>
       <button type="button" id="btn-settings">⚙️ ตั้งค่า PromptPay</button>
-      <a class="btn-link" href="/api/backup/sqlite">💾 Backup ข้อมูล</a>
+      <a class="btn-link" href="/api/backup/full.zip" title="ดาวน์โหลดทั้งฐานข้อมูล SQLite และโฟลเดอร์รูปสินค้าจริงทั้งหมดเป็นไฟล์ ZIP">💾 Backup (DB+รูป .zip)</a>
       <button type="button" id="btn-shift">🔓 เปิดกะ / ปิดกะ</button>
     </div>
   </header>
@@ -177,13 +177,21 @@
         </div>
       </div>
       <div>
-        <label style="font-size:0.8rem;">รูปภาพสินค้า (ย่อขนาดเก็บใน SQLite อัตโนมัติ หรือเว้นว่างเพื่อใช้ไอคอนหมวดหมู่):</label>
-        <div style="display:flex; gap:8px; align-items:center; margin-top:4px;">
-          <input id="p-image-file" type="file" accept="image/*" style="flex:1;" />
-          <button type="button" id="btn-clear-img">ลบรูป</button>
+        <label style="font-size:0.8rem;">รูปถ่ายสินค้าจริงคมชัด 400×400px (บันทึกแยกไฟล์ตามบาร์โค้ดใน data/images/):</label>
+        <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:4px;">
+          <input id="p-image-file" type="file" accept="image/jpeg,image/png,image/webp" style="flex:1; min-width:180px;" />
+          <button type="button" id="btn-webcam-toggle">📸 ถ่ายจากกล้อง</button>
+          <button type="button" id="btn-clear-img" class="danger">ลบรูป</button>
         </div>
-        <div id="p-img-preview" class="img-preview-box" style="margin-top:6px;">
-          <small style="color:#64748b;">ยังไม่ได้เลือกรูปถ่าย (ใช้ภาพเวกเตอร์ประจำหมวดหมู่)</small>
+        <div id="webcam-box" class="webcam-box hidden" style="margin-top:6px;">
+          <video id="webcam-video" autoplay playsinline muted></video>
+          <div style="display:flex; gap:8px;">
+            <button type="button" id="btn-webcam-snap" class="primary">🎯 กดถ่ายรูปสินค้า (400×400)</button>
+            <button type="button" id="btn-webcam-stop">ปิดกล้อง</button>
+          </div>
+        </div>
+        <div id="p-img-preview" class="img-preview-box" style="margin-top:6px; height:120px;">
+          <small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบนได้ทันที)</small>
         </div>
       </div>
       <div style="display:flex; gap:8px; margin-top:4px;">
@@ -191,9 +199,10 @@
         <button type="button" id="btn-close-prod">ปิด</button>
       </div>
       <hr style="border-color:#334155; width:100%; margin:4px 0;" />
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-        <a href="/api/products/export.csv" class="btn-link" style="color:#38bdf8;">📤 ส่งออก CSV (รวมต้นทุน/หมวดหมู่)</a>
-        <label class="btn-link" style="color:#86efac; cursor:pointer;">📥 นำเข้าไฟล์ CSV<input id="csv-file-input" type="file" accept=".csv" style="display:none;" /></label>
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px;">
+        <a href="/api/products/export.csv" class="btn-link" style="color:#38bdf8;">📤 ส่งออก CSV</a>
+        <label class="btn-link" style="color:#86efac; cursor:pointer;">📥 นำเข้า CSV<input id="csv-file-input" type="file" accept=".csv" style="display:none;" /></label>
+        <label class="btn-link" style="color:#fde68a; cursor:pointer;" title="อัปโหลดไฟล์ .zip ที่ข้างในมีรูปตั้งชื่อตามเลขบาร์โค้ด เช่น 8850999320007.jpg">🗂️ นำเข้ารูปยกชุด (.zip)<input id="zip-img-input" type="file" accept=".zip,application/zip" style="display:none;" /></label>
       </div>
     </form>
   </div>

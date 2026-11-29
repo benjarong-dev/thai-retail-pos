@@ -108,7 +108,7 @@ def main() -> None:
         printer_target=printer_cfg,
     )
     print("=" * 56)
-    print(f"Thai Retail POS v1.1.0 ACTIVE : {url}")
+    print(f"Thai Retail POS v1.2.0 ACTIVE : {url}")
     print(f"Customer 2nd Display URL      : {url}/customer.html")
     print(f"Persistent Database File      : {db_path}")
     print("Keep this window open while selling. Press Ctrl+C to close.")

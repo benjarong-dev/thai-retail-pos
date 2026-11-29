@@ -11,6 +11,9 @@ let heldBills = [];
 let activeCategory = "ทั้งหมด";
 let searchKeyword = "";
 let draftImageData = "";
+let draftExistingUrl = "";
+let draftClearImage = false;
+let webcamStream = null;
 
 function satangToBaht(s) {
   return (Number(s || 0) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -101,13 +104,14 @@ function renderProducts() {
   }
 
   grid.innerHTML = filtered.map((p) => {
-    const imgSrc = p.image_data && p.image_data.startsWith("data:image") ? p.image_data : categorySvgDataUri(p.category);
+    const imgSrc = p.has_image && p.image_url ? p.image_url : categorySvgDataUri(p.category);
+    const thumbCls = p.has_image ? "prod-thumb real-photo" : "prod-thumb";
     const stockCls = p.stock_qty <= 0 ? "zero" : (p.is_low_stock ? "low" : "");
     const cardCls = p.stock_qty <= 0 ? "prod-card out-of-stock" : (p.is_low_stock ? "prod-card low-stock" : "prod-card");
     const stockTxt = p.stock_qty <= 0 ? "หมด" : (p.is_low_stock ? `⚠️ เหลือ ${p.stock_qty}` : `คลัง ${p.stock_qty}`);
     return `
       <button type="button" class="${cardCls}" data-code="${p.barcode}">
-        <div class="prod-thumb">
+        <div class="${thumbCls}">
           <img src="${imgSrc}" alt="${p.name}" loading="lazy" />
           <span class="cat-tag">${p.category || "ทั่วไป"}</span>
           <span class="stock-tag ${stockCls}">${stockTxt}</span>
@@ -448,30 +452,47 @@ function updateMarginPreview() {
 document.getElementById("p-price").addEventListener("input", updateMarginPreview);
 document.getElementById("p-cost").addEventListener("input", updateMarginPreview);
 
+function stopWebcam() {
+  if (webcamStream) {
+    webcamStream.getTracks().forEach((t) => t.stop());
+    webcamStream = null;
+  }
+  const vid = document.getElementById("webcam-video");
+  if (vid) vid.srcObject = null;
+  document.getElementById("webcam-box")?.classList.add("hidden");
+}
+
 function renderImagePreview() {
   const box = document.getElementById("p-img-preview");
-  if (draftImageData) {
-    box.innerHTML = `<img src="${draftImageData}" alt="preview" />`;
+  const src = draftImageData || (!draftClearImage ? draftExistingUrl : "");
+  if (src) {
+    box.innerHTML = `<img src="${src}" alt="preview" style="background:#fff; border-radius:6px; padding:3px;" />`;
   } else {
-    box.innerHTML = `<small style="color:#64748b;">ยังไม่ได้เลือกรูปถ่าย (ใช้ภาพเวกเตอร์ประจำหมวดหมู่)</small>`;
+    box.innerHTML = `<small style="color:#64748b;">ยังไม่มีรูปถ่ายจริง (วางไฟล์ &lt;บาร์โค้ด&gt;.jpg ใน data/images/ หรืออัปโหลดด้านบน)</small>`;
   }
 }
 
 document.getElementById("p-image-file").addEventListener("change", (ev) => {
   const file = ev.target.files?.[0];
   if (!file) return;
+  const keepPng = file.type === "image/png";
   const reader = new FileReader();
   reader.onload = () => {
     const img = new Image();
     img.onload = () => {
-      const maxDim = 160;
+      const maxDim = 400;
       const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext("2d");
+      if (!keepPng) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      draftImageData = canvas.toDataURL("image/jpeg", 0.82);
+      draftImageData = keepPng ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", 0.88);
+      draftClearImage = false;
       renderImagePreview();
     };
     img.src = reader.result;
@@ -479,19 +500,63 @@ document.getElementById("p-image-file").addEventListener("change", (ev) => {
   reader.readAsDataURL(file);
 });
 
+document.getElementById("btn-webcam-toggle")?.addEventListener("click", async () => {
+  if (webcamStream) {
+    stopWebcam();
+    return;
+  }
+  try {
+    webcamStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 640 } },
+      audio: false,
+    });
+    const vid = document.getElementById("webcam-video");
+    vid.srcObject = webcamStream;
+    document.getElementById("webcam-box").classList.remove("hidden");
+  } catch (err) {
+    toast(`ไม่สามารถเปิดกล้องเว็บแคมได้: ${err.message}`);
+  }
+});
+
+document.getElementById("btn-webcam-stop")?.addEventListener("click", stopWebcam);
+
+document.getElementById("btn-webcam-snap")?.addEventListener("click", () => {
+  const vid = document.getElementById("webcam-video");
+  if (!vid || !vid.videoWidth) return;
+  const side = Math.min(vid.videoWidth, vid.videoHeight);
+  const sx = Math.floor((vid.videoWidth - side) / 2);
+  const sy = Math.floor((vid.videoHeight - side) / 2);
+  const canvas = document.createElement("canvas");
+  canvas.width = 400;
+  canvas.height = 400;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(vid, sx, sy, side, side, 0, 0, 400, 400);
+  draftImageData = canvas.toDataURL("image/jpeg", 0.88);
+  draftClearImage = false;
+  stopWebcam();
+  renderImagePreview();
+});
+
 document.getElementById("btn-clear-img").addEventListener("click", () => {
   draftImageData = "";
+  draftExistingUrl = "";
+  draftClearImage = true;
   document.getElementById("p-image-file").value = "";
   renderImagePreview();
 });
 
 document.getElementById("btn-add-prod").addEventListener("click", () => {
   draftImageData = "";
+  draftExistingUrl = "";
+  draftClearImage = false;
   renderImagePreview();
   updateMarginPreview();
   prodModal.classList.remove("hidden");
 });
-document.getElementById("btn-close-prod").addEventListener("click", () => prodModal.classList.add("hidden"));
+document.getElementById("btn-close-prod").addEventListener("click", () => {
+  stopWebcam();
+  prodModal.classList.add("hidden");
+});
 
 document.getElementById("p-barcode").addEventListener("change", (ev) => {
   const found = catalog.find((x) => x.barcode === ev.target.value.trim());
@@ -502,7 +567,9 @@ document.getElementById("p-barcode").addEventListener("change", (ev) => {
     document.getElementById("p-cost").value = ((found.cost_satang || 0) / 100).toFixed(2);
     document.getElementById("p-stock").value = String(found.stock_qty);
     document.getElementById("p-reorder").value = String(found.reorder_point ?? 5);
-    draftImageData = found.image_data || "";
+    draftImageData = "";
+    draftExistingUrl = found.has_image ? found.image_url : "";
+    draftClearImage = false;
     renderImagePreview();
     updateMarginPreview();
   }
@@ -510,28 +577,55 @@ document.getElementById("p-barcode").addEventListener("change", (ev) => {
 
 document.getElementById("prod-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  stopWebcam();
   try {
+    const payload = {
+      barcode: document.getElementById("p-barcode").value.trim(),
+      name: document.getElementById("p-name").value.trim(),
+      category: document.getElementById("p-category").value,
+      price_baht: document.getElementById("p-price").value,
+      cost_baht: document.getElementById("p-cost").value || "0.00",
+      stock_qty: Number(document.getElementById("p-stock").value),
+      reorder_point: Number(document.getElementById("p-reorder").value),
+    };
+    if (draftImageData) payload.image_data = draftImageData;
+    else if (draftClearImage) payload.clear_image = true;
+
     await api("/api/products", {
       method: "POST",
-      body: JSON.stringify({
-        barcode: document.getElementById("p-barcode").value.trim(),
-        name: document.getElementById("p-name").value.trim(),
-        category: document.getElementById("p-category").value,
-        price_baht: document.getElementById("p-price").value,
-        cost_baht: document.getElementById("p-cost").value || "0.00",
-        stock_qty: Number(document.getElementById("p-stock").value),
-        reorder_point: Number(document.getElementById("p-reorder").value),
-        image_data: draftImageData,
-      }),
+      body: JSON.stringify(payload),
     });
     prodModal.classList.add("hidden");
     ev.target.reset();
     draftImageData = "";
-    toast("บันทึกข้อมูลสินค้า รูปภาพ และราคาทุนเรียบร้อย!");
+    draftExistingUrl = "";
+    draftClearImage = false;
+    toast("บันทึกข้อมูลสินค้าและไฟล์รูปจริงลง data/images/ เรียบร้อย!");
     await refreshAll();
   } catch (err) {
     toast(`บันทึกสินค้าไม่สำเร็จ: ${err.message}`);
   }
+});
+
+document.getElementById("zip-img-input")?.addEventListener("change", async (ev) => {
+  const file = ev.target.files?.[0];
+  if (!file) return;
+  try {
+    const res = await fetch("/api/images/import-zip", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: file,
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) throw new Error(data.error || `HTTP ${res.status}`);
+    stopWebcam();
+    prodModal.classList.add("hidden");
+    toast(`นำเข้ารูปสินค้าจริงสำเร็จ ${data.imported_count} รูป!`);
+    await refreshAll();
+  } catch (err) {
+    toast(`นำเข้าไฟล์ ZIP รูปไม่สำเร็จ: ${err.message}`);
+  }
+  ev.target.value = "";
 });
 
 document.getElementById("csv-file-input").addEventListener("change", async (ev) => {

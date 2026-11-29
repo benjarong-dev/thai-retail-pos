@@ -71,7 +71,9 @@ class TestPosV11Features(unittest.TestCase):
         self.assertEqual(len(low_only), 1)
         self.assertEqual(low_only[0]["barcode"], "8859001")
         self.assertEqual(low_only[0]["unit_profit_satang"], 1000)
-        self.assertEqual(low_only[0]["image_data"], tiny_img)
+        self.assertTrue(low_only[0]["has_image"])
+        self.assertIn("/api/images/8859001", low_only[0]["image_url"])
+        self.assertEqual(low_only[0]["image_data"], "")
 
         drinks = self._get("/api/products?category=%E0%B9%80%E0%B8%84%E0%B8%A3%E0%B8%B7%E0%B9%88%E0%B8%AD%E0%B8%87%E0%B8%94%E0%B8%B7%E0%B9%88%E0%B8%A1")["products"]
         self.assertEqual(len(drinks), 1)

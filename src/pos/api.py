@@ -1,12 +1,13 @@
-"""Zero-dependency local HTTP REST API & static UI server for Thai Retail POS (V1.1)."""
+"""Zero-dependency local HTTP REST API, cached photo server & static UI for Thai Retail POS (V1.2)."""
 
+import base64
 import json
 import mimetypes
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from src.pos.escpos import (
     render_sale_escpos,
@@ -15,6 +16,7 @@ from src.pos.escpos import (
     send_escpos_to_network,
 )
 from src.pos.ledger import PosLedger
+from src.pos.media import resolve_product_image
 from src.pos.money import baht_to_satang, format_baht
 from src.pos.paths import get_bundle_dir
 from src.pos.promptpay import build_promptpay_payload
@@ -57,10 +59,13 @@ def create_pos_http_server(
             self.end_headers()
             self.wfile.write(body)
 
-        def _read_json(self) -> dict:
+        def _read_raw_body(self) -> bytes:
             length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            return json.loads(raw.decode("utf-8"))
+            return self.rfile.read(length) if length > 0 else b""
+
+        def _read_json(self) -> dict:
+            raw = self._read_raw_body()
+            return json.loads(raw.decode("utf-8")) if raw else {}
 
         def _serve_static(self, req_path: str) -> None:
             rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
@@ -88,14 +93,47 @@ def create_pos_http_server(
                         HTTPStatus.OK,
                         {
                             "ok": True,
-                            "version": "1.1.0",
+                            "version": "1.2.0",
                             "shop_name": cfg["shop_name"],
                             "promptpay_id": cfg["promptpay_id"],
+                            "images_dir": str(ledger.images_dir),
                             "currency": "THB_SATANG",
                         },
                     )
                 elif path == "/api/settings":
                     self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg})
+                elif path.startswith("/api/images/"):
+                    raw_barcode = unquote(path[len("/api/images/"):]).strip("/")
+                    found = resolve_product_image(ledger.images_dir, raw_barcode)
+                    if not found:
+                        self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "IMAGE_NOT_FOUND"})
+                        return
+                    img_path, mime, mtime_ns = found
+                    st = img_path.stat()
+                    etag = f'W/"{st.st_size}-{mtime_ns}"'
+                    if self.headers.get("If-None-Match") == etag:
+                        self.send_response(HTTPStatus.NOT_MODIFIED)
+                        self.send_header("ETag", etag)
+                        self.end_headers()
+                        return
+                    img_bytes = img_path.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Length", str(len(img_bytes)))
+                    self.send_header("Cache-Control", "public, max-age=86400")
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    self.wfile.write(img_bytes)
+                elif path == "/api/backup/full.zip":
+                    zip_bytes = ledger.create_full_backup_zip_bytes()
+                    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                    fname = f"thai-retail-pos-full-backup-{stamp}.zip"
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", f'attachment; filename="{fname}"')
+                    self.send_header("Content-Length", str(len(zip_bytes)))
+                    self.end_headers()
+                    self.wfile.write(zip_bytes)
                 elif path == "/api/backup/sqlite":
                     db_bytes = ledger.create_hot_backup_bytes()
                     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -159,6 +197,17 @@ def create_pos_http_server(
             path = parsed.path
             cfg = active_config()
             try:
+                if path == "/api/images/import-zip":
+                    ctype = (self.headers.get("Content-Type") or "").lower()
+                    if "application/json" in ctype:
+                        body = self._read_json()
+                        zip_bytes = base64.b64decode(str(body.get("zip_base64", "")))
+                    else:
+                        zip_bytes = self._read_raw_body()
+                    res = ledger.import_product_images_zip(zip_bytes)
+                    self._send_json(HTTPStatus.OK, {"ok": True, **res})
+                    return
+
                 body = self._read_json()
 
                 if path == "/api/settings":
@@ -187,6 +236,7 @@ def create_pos_http_server(
                     rop = int(body["reorder_point"]) if "reorder_point" in body and str(body["reorder_point"]).strip() != "" else None
                     cat = str(body["category"]).strip() if "category" in body else None
                     img = str(body["image_data"]) if "image_data" in body else None
+                    clear_img = bool(body.get("clear_image", False))
 
                     pid = ledger.upsert_product(
                         barcode=str(body["barcode"]),
@@ -197,6 +247,7 @@ def create_pos_http_server(
                         cost_satang=cost_satang,
                         reorder_point=rop,
                         image_data=img,
+                        clear_image=clear_img,
                     )
                     self._send_json(HTTPStatus.CREATED, {"ok": True, "product_id": pid})
 
