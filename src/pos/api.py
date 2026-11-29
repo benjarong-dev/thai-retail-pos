@@ -1,0 +1,234 @@
+"""Zero-dependency local HTTP REST API & static UI server for Thai Retail POS."""
+
+import json
+import mimetypes
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from src.pos.escpos import (
+    render_sale_escpos,
+    render_sale_text_preview,
+    send_escpos_to_device_file,
+    send_escpos_to_network,
+)
+from src.pos.ledger import PosLedger
+from src.pos.money import baht_to_satang, format_baht
+from src.pos.promptpay import build_promptpay_payload
+from src.pos.qr_svg import render_qr_svg
+
+
+def create_pos_http_server(
+    host: str,
+    port: int,
+    ledger: PosLedger,
+    shop_name: str = "ร้านค้าปลีกชุมชน",
+    promptpay_id: str = "0812345678",
+    web_dir: Path | None = None,
+    printer_target: dict | None = None,
+) -> ThreadingHTTPServer:
+    if web_dir is None:
+        web_dir = Path(__file__).resolve().parents[2] / "web"
+
+    # Seed initial defaults into SQLite store_settings if not yet saved
+    current_cfg = ledger.get_settings()
+    init_patch = {}
+    if "shop_name" not in current_cfg:
+        init_patch["shop_name"] = shop_name
+    if "promptpay_id" not in current_cfg:
+        init_patch["promptpay_id"] = promptpay_id
+    if init_patch:
+        ledger.update_settings(init_patch)
+
+    def active_config() -> dict[str, str]:
+        return ledger.get_settings({"shop_name": shop_name, "promptpay_id": promptpay_id})
+
+    class PosRequestHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args) -> None:
+            return
+
+        def _send_json(self, status: int, payload: dict) -> None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _read_json(self) -> dict:
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            return json.loads(raw.decode("utf-8"))
+
+        def _serve_static(self, req_path: str) -> None:
+            rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
+            target = (web_dir / rel).resolve()
+            if not str(target).startswith(str(web_dir.resolve())) or not target.is_file():
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "NOT_FOUND"})
+                return
+            mime, _ = mimetypes.guess_type(str(target))
+            data = target.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", mime or "application/octet-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+            cfg = active_config()
+
+            try:
+                if path == "/api/health":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "shop_name": cfg["shop_name"],
+                            "promptpay_id": cfg["promptpay_id"],
+                            "currency": "THB_SATANG",
+                        },
+                    )
+                elif path == "/api/settings":
+                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": cfg})
+                elif path == "/api/products/export.csv":
+                    csv_bytes = ledger.export_products_csv().encode("utf-8-sig")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition", 'attachment; filename="products.csv"')
+                    self.send_header("Content-Length", str(len(csv_bytes)))
+                    self.end_headers()
+                    self.wfile.write(csv_bytes)
+                elif path == "/api/products":
+                    barcode = qs.get("barcode", [None])[0]
+                    if barcode:
+                        prod = ledger.get_product_by_barcode(barcode)
+                        if not prod:
+                            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "BARCODE_NOT_FOUND"})
+                            return
+                        self._send_json(HTTPStatus.OK, {"ok": True, "product": prod})
+                    else:
+                        self._send_json(HTTPStatus.OK, {"ok": True, "products": ledger.list_products()})
+                elif path == "/api/status":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "open_shift": ledger.get_open_shift(),
+                            "summary": ledger.daily_summary(),
+                            "recent_receipts": ledger.list_recent_receipts(15),
+                        },
+                    )
+                else:
+                    self._serve_static(path)
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            cfg = active_config()
+            try:
+                body = self._read_json()
+
+                if path == "/api/settings":
+                    new_shop = str(body.get("shop_name") or cfg["shop_name"]).strip()
+                    new_pp = str(body.get("promptpay_id") or cfg["promptpay_id"]).strip()
+                    # Validate PromptPay format immediately so invalid numbers are caught right away
+                    build_promptpay_payload(new_pp, amount_satang=100)
+                    updated = ledger.update_settings({"shop_name": new_shop, "promptpay_id": new_pp})
+                    self._send_json(HTTPStatus.OK, {"ok": True, "settings": updated})
+
+                elif path == "/api/products/import-csv":
+                    count = ledger.import_products_csv(str(body.get("csv_text", "")))
+                    self._send_json(HTTPStatus.OK, {"ok": True, "imported_count": count})
+
+                elif path == "/api/products":
+                    price_satang = (
+                        int(body["price_satang"])
+                        if "price_satang" in body
+                        else baht_to_satang(str(body["price_baht"]))
+                    )
+                    pid = ledger.upsert_product(
+                        barcode=str(body["barcode"]),
+                        name=str(body["name"]),
+                        price_satang=price_satang,
+                        stock_qty=int(body["stock_qty"]),
+                    )
+                    self._send_json(HTTPStatus.CREATED, {"ok": True, "product_id": pid})
+
+                elif path == "/api/shifts/open":
+                    opening_satang = baht_to_satang(str(body.get("opening_cash_baht", "0")))
+                    shift = ledger.open_shift(str(body.get("cashier_name", "Cashier")), opening_satang)
+                    self._send_json(HTTPStatus.CREATED, {"ok": True, "shift": shift})
+
+                elif path == "/api/shifts/close":
+                    actual_satang = baht_to_satang(str(body["actual_cash_baht"]))
+                    closed = ledger.close_shift(int(body["shift_id"]), actual_satang)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "shift": closed})
+
+                elif path == "/api/promptpay-qr":
+                    amount_satang = int(body["amount_satang"])
+                    target = str(body.get("target_id") or cfg["promptpay_id"])
+                    payload = build_promptpay_payload(target, amount_satang=amount_satang)
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {
+                            "ok": True,
+                            "promptpay_id": target,
+                            "payload": payload,
+                            "amount_baht": format_baht(amount_satang),
+                            "qr_svg": render_qr_svg(payload),
+                        },
+                    )
+
+                elif path == "/api/checkout":
+                    raw_items = body.get("items") or []
+                    cart_lines = [(str(it["barcode"]), int(it["qty"])) for it in raw_items]
+                    method = str(body.get("payment_method", "CASH")).upper()
+                    cash_satang = (
+                        int(body["cash_received_satang"])
+                        if "cash_received_satang" in body
+                        else baht_to_satang(str(body.get("cash_received_baht", "0")))
+                    )
+                    sale = ledger.checkout_sale(cart_lines, payment_method=method, cash_received_satang=cash_satang)
+                    escpos_bytes = render_sale_escpos(cfg["shop_name"], sale, cols=32, open_drawer=(method == "CASH"))
+
+                    printed = False
+                    if printer_target:
+                        if printer_target.get("mode") == "lan":
+                            send_escpos_to_network(
+                                printer_target["host"],
+                                escpos_bytes,
+                                port=int(printer_target.get("port", 9100)),
+                            )
+                            printed = True
+                        elif printer_target.get("mode") == "device":
+                            send_escpos_to_device_file(printer_target["path"], escpos_bytes)
+                            printed = True
+
+                    self._send_json(
+                        HTTPStatus.CREATED,
+                        {
+                            "ok": True,
+                            "receipt": sale,
+                            "escpos_hex": escpos_bytes.hex(),
+                            "slip_preview": render_sale_text_preview(cfg["shop_name"], sale, cols=32),
+                            "printed": printed,
+                        },
+                    )
+
+                elif path == "/api/void":
+                    res = ledger.void_receipt(int(body["receipt_id"]))
+                    self._send_json(HTTPStatus.OK, {"ok": True, "void": res})
+
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "UNKNOWN_ENDPOINT"})
+
+            except (KeyError, ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+
+    return ThreadingHTTPServer((host, port), PosRequestHandler)

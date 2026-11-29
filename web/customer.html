@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Customer Display — จอแสดงผลลูกค้า</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body style="display:flex; flex-direction:column; height:100vh; padding:20px; gap:16px;">
+  <header style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #334155; padding-bottom:12px;">
+    <h2 id="cust-shop">🏪 ยินดีต้อนรับครับ</h2>
+    <span id="cust-status" class="badge open">กำลังคิดเงิน</span>
+  </header>
+
+  <div style="display:grid; grid-template-columns: 1.3fr 1fr; gap:20px; flex:1; overflow:hidden;">
+    <div id="cust-items" class="cart-list" style="font-size:1.15rem;"></div>
+
+    <div class="panel" style="justify-content:center; align-items:center; text-align:center;">
+      <div style="color:#94a3b8; font-size:1.1rem;">ยอดชำระสุทธิ</div>
+      <div id="cust-total" style="font-size:3.2rem; font-weight:800; color:#4ade80; margin:6px 0;">0.00 ฿</div>
+      <div id="cust-qr-box" class="qr-wrap hidden"></div>
+      <div id="cust-note" style="color:#38bdf8; font-size:1.1rem; margin-top:10px;">กรุณาตรวจสอบรายการสินค้าบนหน้าจอ</div>
+    </div>
+  </div>
+
+  <script type="module">
+    const ch = new BroadcastChannel("thai_retail_pos_dual_screen");
+    const itemsEl = document.getElementById("cust-items");
+    const totalEl = document.getElementById("cust-total");
+    const qrBox = document.getElementById("cust-qr-box");
+    const noteEl = document.getElementById("cust-note");
+
+    const fmt = (satang) => (satang / 100).toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    ch.addEventListener("message", (ev) => {
+      const msg = ev.data || {};
+      if (msg.shopName) document.getElementById("cust-shop").textContent = "🏪 " + msg.shopName;
+
+      if (msg.type === "CART_UPDATE") {
+        qrBox.classList.add("hidden");
+        totalEl.textContent = fmt(msg.totalSatang) + " ฿";
+        noteEl.textContent = msg.items.length ? `รวม ${msg.items.reduce((s, i) => s + i.qty, 0)} ชิ้น` : "ยินดีต้อนรับครับ";
+        itemsEl.innerHTML = msg.items.map((i) =>
+          `<div class="cart-row"><span>${i.qty}x ${i.name}</span><span></span><strong>${fmt(i.qty * i.price_satang)} ฿</strong></div>`
+        ).join("");
+      } else if (msg.type === "SHOW_QR") {
+        totalEl.textContent = msg.amountBaht + " ฿";
+        qrBox.innerHTML = msg.qrSvg;
+        qrBox.classList.remove("hidden");
+        noteEl.textContent = "สแกน QR PromptPay ด้วยแอปธนาคารได้ทุกธนาคาร";
+      } else if (msg.type === "PAID_DONE") {
+        qrBox.classList.add("hidden");
+        const changeTxt = msg.changeSatang > 0 ? ` | เงินทอน ${fmt(msg.changeSatang)} ฿` : "";
+        noteEl.textContent = `ชำระเงินเรียบร้อย ขอบคุณที่อุดหนุนครับ${changeTxt}`;
+      }
+    });
+  </script>
+</body>
+</html>
